@@ -238,7 +238,7 @@ def _find_eta(subject: str, body: str, sent: date) -> tuple[date | None, str | N
                 h1 += 12
         if h1 < 24 and h2 < 24:
             window = f"{h1:02d}:{m1}–{h2:02d}:{m2}"
-    low = src.lower()
+    low = r.eta_previous.sub(" ", src.lower())      # "previously expected 27 November" is the old date
     # explicit date: "Friday, 6 November" / "6 November" / "6th Nov", or month first (eBay): "Mon, Nov 16"
     for pattern, day_g, month_g in r.date_patterns:
         m = pattern.search(low)

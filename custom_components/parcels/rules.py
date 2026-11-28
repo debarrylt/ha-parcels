@@ -41,7 +41,7 @@ _LISTS: dict[str, tuple[str, str]] = {
     "order_link_labels": ("regexes", "I"), "order_link_paths": ("regexes", "I"),
     "weekdays": ("strings", ""), "months": ("strings", ""), "ordinal_suffixes": ("pieces", "I"),
     "eta_context": ("pieces", "I"), "eta_today": ("pieces", "I"), "eta_tomorrow": ("pieces", "I"),
-    "eta_weekday_cues": ("pieces", "I"), "time_window_joiners": ("pieces", "I"),
+    "eta_weekday_cues": ("pieces", "I"), "eta_previous": ("pieces", "I"), "time_window_joiners": ("pieces", "I"),
     "ship_to_labels": ("pieces", "I"), "ship_to_stop_words": ("strings", ""),
     "ship_to_address_book": ("regexes", ""), "postcode": ("regexes", ""),
 }
@@ -207,6 +207,7 @@ class Rules:
     eta_today: re.Pattern
     eta_tomorrow: re.Pattern
     eta_weekday: re.Pattern
+    eta_previous: re.Pattern
     date_patterns: list[tuple[re.Pattern, int, int]]                 # (pattern, day group, month group)
     time_window: re.Pattern
     ship_to: re.Pattern
@@ -278,6 +279,7 @@ def _compile(data: dict[str, Any], sources: list[str]) -> Rules:
         eta_context=comp(data["eta_context"]),
         eta_today=re.compile(r"\b(?:" + _alt(data["eta_today"]) + r")\b", re.I),
         eta_tomorrow=re.compile(r"\b(?:" + _alt(data["eta_tomorrow"]) + r")\b", re.I),
+        eta_previous=re.compile(r"\b(?:" + _alt(data["eta_previous"]) + r")\b[^.\n]{0,60}", re.I),
         eta_weekday=re.compile(r"\b(?:" + _alt(data["eta_weekday_cues"]) + r")\b[^.\n]{0,40}?\b(" + weekday_alt + r")\b", re.I),
         date_patterns=[(re.compile(r"\b(\d{1,2})" + ordinal + r"\s+(" + month_word + r")\b", re.I), 1, 2),
                        (re.compile(r"\b(" + month_word + r")\.?\s+(\d{1,2})" + ordinal + r"\b", re.I), 2, 1)],

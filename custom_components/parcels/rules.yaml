@@ -312,6 +312,10 @@ eta_context: ['deliver', 'arriv', 'expect', 'due', 'estimated', 'between', 'by',
 # "today" and "tomorrow" in delivery emails.
 eta_today: ['today', 'out for delivery', 'due today', 'arriving today']
 eta_tomorrow: ['tomorrow']
+# A date that is NOT the delivery date: the old one in "Now arriving tomorrow. Previously expected 27 November". The words
+# and what follows (up to the end of the sentence, 60 characters at most) are ignored when looking for the date.
+# Pieces of a regex.
+eta_previous: ['(?:previously|originally|formerly)\s+(?:expected|due|scheduled|estimated|arriving)', 'was\s+(?:expected|due|scheduled)']
 # Words before a weekday name: "arriving Friday". Pieces of a regex.
 eta_weekday_cues: ['arriv\w*', 'deliver\w*', 'expected', 'due', 'estimated']
 # Words between the two times of a delivery window: "between 9:40 and 11:40", "09:40 - 11:40". Pieces of a regex.

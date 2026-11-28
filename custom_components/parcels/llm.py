@@ -53,7 +53,9 @@ SYSTEM = """You read one email and extract parcel-delivery facts as JSON. Use on
 - status: ordered | shipped (label created, not yet with the carrier) | in_transit | out_for_delivery |
   pickup (ready to collect) | delivered | null.
 - problem: short text if delivery failed, was delayed, is held, needs a fee or is being returned; else null.
-- eta_date: expected delivery date as YYYY-MM-DD (the email was sent on {sent}); null if not stated.
+- eta_date: expected delivery date as YYYY-MM-DD (the email was sent on {sent}); null if not stated. When the email gives
+  a new date and an old one ("Now arriving tomorrow. Previously expected 27 November"), use the NEW date ("tomorrow"
+  is the day after {sent}); never a previously expected date.
 - eta_window: delivery time window as "HH:MM–HH:MM" if stated, else null."""
 
 
