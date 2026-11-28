@@ -236,6 +236,7 @@ class ParcelsManager:
             await self._recheck_delivered(entry)
             await self._recheck_rule_statuses(entry)
             await self._undo_user_deliveries(entry)
+            await self._split_shipments(entry)
             await self._backfill_lines(entry)
             await self._mark_read(entry)
         self._changed()
@@ -427,6 +428,58 @@ class ParcelsManager:
                     model.restore_carrier_delivery(p)
                     _LOGGER.info("Parcels: %s is %s again (received was undone)", model.title(p), p.get("status"))
             p["user_delivery_checked"] = p.get("status_at")
+
+    async def _split_shipments(self, entry: ConfigEntry) -> None:
+        """Once per Amazon parcel (Nov 2026): an order Amazon shipped as several packages was one parcel, so a delayed
+        package showed as delivered. Re-read the parcel's emails; with 2+ packages (shipmentId) each gets its own parcel,
+        rebuilt by replaying its emails (rules, then the AI as in a normal scan). No events are fired: nothing is news,
+        and one "new parcel" notification per piece would only be noise. Parcels the user received or merged are skipped."""
+        todo = []
+        for p in self.data["parcels"].values():
+            if p.get("shipments_checked") or not model.active(p):      # received / merged parcels: the user decided
+                continue
+            if model.needs_shipment_check(p):
+                todo.append(p)
+            elif model.active(p) and (p.get("carrier") == "amazon" or model.norm_name(p.get("merchant")).startswith("amazon")):
+                _LOGGER.info("Parcels: %s is not checked for several packages (merged by hand)", model.title(p))
+                p["shipments_checked"] = True
+            else:
+                p["shipments_checked"] = True
+        uids = sorted({e["uid"] for p in todo for e in p["emails"] if e.get("uid")})
+        try:
+            mails = await mailbox.fetch_uids(entry.data, uids) if uids else {}
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.info("Parcels: could not re-read emails to look for several packages: %r", err)
+            return
+        for p in todo:
+            found = [mails.get(e.get("uid")) for e in p["emails"]]
+            if not all(found) or any(m.key != e.get("key") for m, e in zip(found, p["emails"])):
+                p["shipments_checked"] = True       # an email is gone: it can't be replayed, leave the parcel as it is
+                continue
+            now = dt_util.now()
+            exs = [extract(m.subject, m.sender, m.text, m.sent_at or now, m.links) for m in found]
+            replay = []
+            for ex, m in zip(exs, found):
+                stage = "regex"
+                if self.ai_online and len({e.shipment for e in exs if e.shipment}) >= 2:
+                    try:
+                        ex, stage = await self._ai_extract(ex, m.text), "llm"
+                    except Exception as err:  # noqa: BLE001 - AI offline: the email is read again later (pending)
+                        _LOGGER.info("Parcels: AI extraction failed during the package split (%s)", err)
+                        self.ai_online = False
+                replay.append((ex, self._meta(m), stage))
+            parts = model.split_by_shipment(self.data, p, replay, now)
+            if len(parts) > 1:
+                for ex, meta, stage in replay:
+                    rec = self.data["emails"].get(meta["key"])
+                    if rec is not None:
+                        rec.update(stage=stage, pending=self.ai_enabled and stage != "llm")
+                self._refresh_pending_flags()
+                _LOGGER.info("Parcels: an Amazon order shipped in %d packages is now %d parcels", len(parts), len(parts))
+
+    def _meta(self, mail: mailbox.Mail) -> dict:
+        rec = self.data["emails"].get(mail.key) or {}
+        return {"key": mail.key, "uid": mail.uid, "date": rec.get("date") or model._iso(mail.sent_at), "subject": mail.subject[:120]}
 
     def _pending(self) -> list[str]:
         return [k for k, e in self.data["emails"].items() if e.get("pending")]
