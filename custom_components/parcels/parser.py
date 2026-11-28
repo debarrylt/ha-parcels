@@ -80,6 +80,8 @@ class Extraction:
     carrier_url: str | None = None        # the carrier's tracking page, from the email's links
     shop_order_url: str | None = None     # a Shopify shop's order page (signs in to that order)
     shop_url: str | None = None           # the order in the Shop app
+    shipment: str | None = None           # Amazon: the package's shipmentId (its links), one per package of an order
+    shipment_ids: list[str] = field(default_factory=list)   # every shipmentId in the email, all-digit ones too
     ship_to: str | None = None            # who / where the email says it goes: "Sam – LONDON", "… London, ZZ99ZZ"
 
 
@@ -91,6 +93,20 @@ def html_to_text(body: str) -> str:
     body = html.unescape(body)
     body = re.sub(r"[ \t ]+", " ", body)
     return re.sub(r"\n\s*\n+", "\n", body).strip()
+
+
+SHIPMENT_ID = re.compile(r"shipmentid(?:=|%3d)([A-Za-z0-9]+)", re.I)
+
+
+def find_shipments(links: list[tuple[str, str]], text: str) -> tuple[str | None, list[str]]:
+    """Amazon splits an order into packages that have no tracking number, only a shipmentId in the email's links
+    (also URL-encoded, "shipmentId%3D..."). Returns (the package's own ID, every ID found in order of appearance).
+    The package's ID is the most frequent one that is not all digits: delivery emails also carry a 15-digit ID."""
+    found = [m.group(1) for src in [u for u, _ in links] + [text] for m in SHIPMENT_ID.finditer(src)]
+    ids = list(dict.fromkeys(found))
+    named = [i for i in found if not i.isdigit()]
+    best = max(dict.fromkeys(named), key=named.count) if named else None
+    return best, ids
 
 
 def normalise_tracking(value: str) -> str:
@@ -388,6 +404,7 @@ def order_page(merchant: str | None, order: str | None) -> str | None:
 def extract(subject: str, sender: str, text: str, sent_at: datetime | None,
             links: list[tuple[str, str]] | None = None) -> Extraction:
     text = text or ""
+    raw_text = text
     r = _ACTIVE
     if "<html" in text[:2000].lower() or re.search(r"</(?:div|td|p)>", text[:5000], re.I):
         text = html_to_text(text)
@@ -403,6 +420,10 @@ def extract(subject: str, sender: str, text: str, sent_at: datetime | None,
     ex = Extraction(sender=m.group(0).lower() if m else (orig or ""), sender_domain=domain, carrier=carrier,
                     subject=subject, sent_at=sent_at)
     ex.tracking = _find_tracking(carrier, text)
+    if carrier == "amazon":
+        ex.shipment, ex.shipment_ids = find_shipments(links or [], raw_text)
+        ids = {i.upper() for i in ex.shipment_ids}
+        ex.tracking = [t for t in ex.tracking if t.upper() not in ids]     # a shipmentId is not a tracking number
     om = r.order.search(subject) or r.order.search(text[:4000])
     ex.order = (om.group(1) or om.group(2)).upper() if om else None
     if ex.order and ex.order in ex.tracking:

@@ -151,6 +151,8 @@ def merge_answer(ex: Extraction, answer: dict, text: str) -> Extraction:
         t = normalise_tracking(str(t))
         if 8 <= len(t) <= 30 and t in haystack and t not in out.tracking and t != (ex.order or ""):
             out.tracking.append(t)
+    ids = {i.upper() for i in ex.shipment_ids}      # the AI mistakes an Amazon shipmentId for a tracking number
+    out.tracking = [t for t in out.tracking if t.upper() not in ids]
     merchant = _clean(answer.get("merchant"), 40)
     same = merchant and ex.merchant and re.sub(r"\W", "", merchant).lower() == re.sub(r"\W", "", ex.merchant).lower()
     out.merchant = ex.merchant if (same or not merchant) else merchant

@@ -60,7 +60,7 @@ def new_parcel(now: datetime) -> dict[str, Any]:
             "details_pending": False, "t17": {}, "delivered_at": None, "received_at": None,
             "possible_duplicate_of": None, "manual": False, "order_url": None, "carrier_url": None,
             "shop_order_url": None, "shop_url": None, "lines": [],
-            "lines_checked": True}
+            "lines_checked": True, "shipments": [], "shipments_checked": True}
 
 
 def merge_lines(have: list[dict], new: list[dict]) -> list[dict]:
@@ -97,7 +97,8 @@ def same_tracking(a: str, b: str) -> bool:
     return len(short) >= 12 and len(long_) == len(short) + 1 and long_[1:] == short
 
 
-def find_parcel(store: dict[str, Any], tracking: list[str], merchant: str | None, order: str | None) -> dict | None:
+def find_parcel(store: dict[str, Any], tracking: list[str], merchant: str | None, order: str | None,
+                shipment: str | None = None) -> dict | None:
     parcels = [p for p in store["parcels"].values() if not p.get("merged_into")]
     for t in tracking:
         for p in parcels:
@@ -107,15 +108,26 @@ def find_parcel(store: dict[str, Any], tracking: list[str], merchant: str | None
         for p in parcels:
             if any(same_tracking(t, x) for x in p["tracking"]):
                 return p
+    if shipment:        # Amazon: one package of an order (no tracking number, only a shipmentId)
+        for p in parcels:
+            if shipment in (p.get("shipments") or []):
+                return p
     if order and (merchant or len(order) >= LONG_ORDER):
         for p in parcels:
             # a long order number is unique on its own: the merchant name may differ between emails (Bambu's own
             # "Bambulab" vs the shipper "Etarget Limited" Royal Mail names)
             if p.get("order") == order and (len(order) >= LONG_ORDER or norm_name(p.get("merchant")) == norm_name(merchant)):
                 # another shipment of the same order: only reuse a parcel that has no (other) tracking number yet
-                if not tracking or not p["tracking"]:
+                # ...and, when the email names its package, only one that has no package yet (the order confirmation)
+                if (not tracking or not p["tracking"]) and not (shipment and p.get("shipments")):
                     return p
     return None
+
+
+def _other_shipments(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Both parcels are packages of Amazon, and not the same one: never one parcel."""
+    sa, sb = set(a.get("shipments") or []), set(b.get("shipments") or [])
+    return bool(sa and sb and not sa & sb)
 
 
 def merge_order_twins(store: dict[str, Any], now: datetime) -> list[tuple[str, str]]:
@@ -125,7 +137,7 @@ def merge_order_twins(store: dict[str, Any], now: datetime) -> list[tuple[str, s
     out = []
     for src in [p for p in act if not p["tracking"]]:
         dst = next((p for p in act if p is not src and p["order"] == src["order"] and p["tracking"]
-                    and not p.get("merged_into")), None)
+                    and not p.get("merged_into") and not _other_shipments(src, p)), None)
         if dst and not src.get("merged_into"):
             merge(store, src["id"], dst["id"], now, "order")
             out.append((src["id"], dst["id"]))
@@ -242,7 +254,10 @@ def apply_extraction(store: dict[str, Any], ex: Extraction, email: dict[str, Any
     if not ex.is_shipping:
         return None, events
     tracking = [normalise_tracking(t) for t in ex.tracking]
-    p = find_parcel(store, tracking, ex.merchant, ex.order)
+    if ex.shipment_ids:
+        ids = {i.upper() for i in ex.shipment_ids}
+        tracking = [t for t in tracking if t not in ids]       # never a number of Amazon's: it is a package ID
+    p = find_parcel(store, tracking, ex.merchant, ex.order, ex.shipment)
     created = p is None
     if created:
         p = new_parcel(now)
@@ -252,6 +267,8 @@ def apply_extraction(store: dict[str, Any], ex: Extraction, email: dict[str, Any
     for t in tracking:
         if not any(same_tracking(t, x) for x in p["tracking"]):     # a mistyped copy is not a second number
             p["tracking"].append(t)
+    if ex.shipment and ex.shipment not in (p.get("shipments") or []):
+        p.setdefault("shipments", []).append(ex.shipment)
     for key in ("order_url", "carrier_url", "shop_order_url", "shop_url"):     # the first email to carry one wins
         if getattr(ex, key) and not p.get(key):
             p[key] = getattr(ex, key)
@@ -455,6 +472,7 @@ def merge(store: dict[str, Any], source_id: str, target_id: str, now: datetime, 
             dst[key] = src[key]
     if src.get("status"):
         set_status(dst, src["status"], _dt(src["status_at"]) or now, src.get("status_source") or "email")
+    dst["shipments"] = [*(dst.get("shipments") or []), *[x for x in src.get("shipments") or [] if x not in (dst.get("shipments") or [])]]
     dst["emails"] += [e for e in src["emails"] if e not in dst["emails"]]
     dst["lines"] = merge_lines(dst.get("lines"), src.get("lines"))
     dst["aliases"] = sorted({*dst.get("aliases", []), src["id"], *src.get("aliases", [])})
@@ -683,3 +701,43 @@ def view(p: dict[str, Any], today: date) -> dict[str, Any]:
             "ship_to": p.get("ship_to"), "elsewhere": bool(p.get("elsewhere")),
             "line": " · ".join(x for x in (eta_text(p, today), carrier, status_text(p, today),
                                            f"to {p.get('ship_to')}" if p.get("elsewhere") else None) if x)}
+
+
+# ---- one-time repair: an Amazon order shipped as several packages that the old matching made one parcel -----------
+def needs_shipment_check(p: dict[str, Any]) -> bool:
+    """An active Amazon parcel not yet looked at for several packages. A parcel the user marked received or merged by
+    hand is left alone: they have already decided what it is."""
+    amazon = p.get("carrier") == "amazon" or norm_name(p.get("merchant")).startswith("amazon")
+    return (amazon and active(p) and not p.get("shipments_checked") and not p.get("manual") and bool(p.get("emails"))
+            and not any(m.get("how") == "manual" for m in p.get("merges") or []))
+
+
+def split_by_shipment(store: dict[str, Any], p: dict[str, Any], items: list[tuple[Extraction, dict[str, Any], str]],
+                      now: datetime) -> list[dict[str, Any]]:
+    """Give each package (shipmentId) of the parcel `p` its own parcel. `items` = (extraction, email meta, stage) for
+    EVERY email of `p`. With one package (or none) the parcel only records it. Otherwise `p` is emptied and the emails
+    are replayed oldest first through apply_extraction: the order confirmation and the first package land in `p` (so `p`
+    keeps its id for the package dispatched first), each later package gets a parcel of its own. Events are dropped:
+    nothing here is news. Returns the parcels, `p` first."""
+    ids = list(dict.fromkeys(ex.shipment for ex, _, _ in items if ex.shipment))
+    p["shipments_checked"] = True
+    if len(ids) < 2:
+        p["shipments"] = ids or list(p.get("shipments") or [])
+        known = {i.upper() for ex, _, _ in items for i in ex.shipment_ids}
+        p["tracking"] = [t for t in p["tracking"] if t.upper() not in known]
+        return [p]
+    p.update(tracking=[], shipments=[], emails=[], lines=[], status=None, status_at=None, status_source=None,
+             delivered_at=None, reopened_at=None, eta_date=None, eta_window=None, eta_at=None, problem=None,
+             problem_at=None, order_url=None, carrier_url=None, shop_order_url=None, shop_url=None)
+    out = [p]
+    for ex, meta, stage in sorted(items, key=lambda i: i[0].sent_at or _dt(i[1].get("date")) or now):
+        q, _ = apply_extraction(store, ex, meta, now, stage)
+        if q is None:
+            continue
+        q["shipments_checked"] = True
+        if q not in out:
+            out.append(q)
+        rec = store.get("emails", {}).get(meta["key"])
+        if rec is not None:
+            rec["parcel"] = q["id"]
+    return out
