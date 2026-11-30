@@ -28,13 +28,17 @@ def _first(patterns, text: str, group: int = 1) -> str | None:
     for rx in patterns:
         m = rx.search(text)
         if m:
-            return (m.group(group) or "").strip() or None
+            return ((m.group(group) if m.re.groups >= group else "") or "").strip() or None
     return None
 
 
+def _clean_item(name: str | None) -> str | None:
+    """Drop the cut-off marks Amazon adds to long names: "Name...", "Name,...", "Name …", a final full stop."""
+    return re.sub(r"(?:[\s,;:]*(?:\.{2,}|…|\.))+$", "", name).strip() or None if name else None
+
+
 def _item_from_subject(patterns, subject: str) -> str | None:
-    name = _first(patterns, subject.strip())
-    return re.sub(r"(?:\s*(?:\.{2,}|…|\.))+$", "", name).strip() or None if name else None
+    return _clean_item(_first(patterns, subject.strip()))
 
 
 def _deadline(rules: Rules, text: str, sent_at: datetime) -> str | None:
@@ -97,11 +101,14 @@ def parse_return(subject: str, sender: str, text: str, links: list[tuple[str, st
     order = _first(rr.order, text) or _first(rr.order, subject)
     links = [(_unwrap(u), label) for u, label in links]
     asin, link_text = None, None
+    # the first product link gives the ASIN; the name is the first product link WITH text (the photo is a link too)
     for url, label in links:
         m = next((m for rx in rr.item_link if (m := rx.search(url))), None)
         if m:
-            asin, link_text = m.group(1), label or None
-            break
+            asin = asin or m.group(1)
+            if label and label.strip():
+                link_text = _clean_item(label.strip())
+                break
     item = _item_from_subject(rr.request_subject if is_request else rr.refund_subject, subject) or link_text
     refund = _first(rr.refund_amount, text)
     if refund:

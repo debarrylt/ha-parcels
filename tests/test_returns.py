@@ -283,3 +283,39 @@ def test_redirect_wrapped_links_and_a_wrapped_location_line():
     # an older template without the Return Code link: any page of the return (it shows the code)
     page = "https://www.amazon.co.uk/spr/returns/prep?ingress=prep_email&contractId=c1&rmaId=r1&ref_=x_status"
     assert request(links=[(wrap(page), "View return")])["return_code_url"] == page
+
+
+# "Your return summary" template (seen Nov 2026): no item in the subject, and the item block starts with an image link
+# (no text) to the same product before the name link, whose text Amazon cuts with ",...".
+SUMMARY_LINKS = [(CODE, "Click here for Return Code"), (ITEM_URL, ""), (ITEM_URL, "Blue Widget with a very long name,...")]
+
+
+def test_return_summary_subject_is_a_request():
+    r = request(subject="Your return summary", links=SUMMARY_LINKS)
+    assert r is not None and r["kind"] == "request"
+    assert r["item"] == "Blue Widget with a very long name"
+    assert r["asin"] == "B0TEST0001" and r["order"] == ORDER and r["deadline"] == "2027-02-01"
+    assert r["refund"] == "£12.99" and r["return_code_url"] == CODE and r["qr_url"] == QR
+    assert request(subject="Fwd: Your return summary", links=SUMMARY_LINKS)["item"] == "Blue Widget with a very long name"
+
+
+def test_item_name_skips_product_links_without_text():
+    """Any template: an image link to the product (no text) before the name link must not hide the name."""
+    r = request(subject="Your return of ...", links=SUMMARY_LINKS)
+    assert r["item"] == "Blue Widget with a very long name"
+
+
+def test_link_text_trailing_ellipsis_is_trimmed():
+    for label in ("Blue Widget,...", "Blue Widget...", "Blue Widget …", "Blue Widget, …"):
+        r = request(subject="Your return summary", links=[(ITEM_URL, label)])
+        assert r["item"] == "Blue Widget", label
+
+
+def test_return_summary_without_a_product_link_still_counts():
+    r = request(subject="Your return summary", links=[(CODE, "Click here for Return Code")])
+    assert r["kind"] == "request" and r["item"] is None and r["order"] == ORDER
+
+
+def test_other_return_subjects_are_still_ignored():
+    for s in ("Your returns are waiting", "Return summary for your seller account", "Re: your return policy"):
+        assert request(subject=s) is None, s

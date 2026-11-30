@@ -286,7 +286,7 @@ automation:
 
 Parcels also follows what you send back. Out of the box it reads Amazon UK's return emails (sender `return@amazon.co.uk`):
 
-- A **return request** email ("Your return of ...") creates a return with the item, order number, drop-off deadline and
+- A **return request** email ("Your return of ..." or "Your return summary") creates a return with the item, order number, drop-off deadline and
   location, the refund amount, and the QR code picture.
 - The QR code link in that email expires after a week, so Parcels downloads the picture the moment the email is read and keeps it
   in `.storage/parcels_returns/` in your Home Assistant configuration folder. It is private: it is not under `www/`, and only

@@ -352,7 +352,8 @@ postcode: ['\b([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b']
 #   return_code_link A link to the page that shows the return code (fallback when the QR picture is gone).
 returns:
   senders: [return@amazon.co.uk]
-  request_subject: ['^(?:(?:fwd?|re):\s*)?Your return of\s+(.+)']
+  # "Your return summary" (newer template) has no item in the subject: the item comes from the product link's text.
+  request_subject: ['^(?:(?:fwd?|re):\s*)?Your return of\s+(.+)', '^(?:(?:fwd?|re):\s*)?Your return summary\s*$']
   refund_subject: ['^(?:(?:fwd?|re):\s*)?Your refund(?:\s+for\s+(.+))?']
   deadline:
     - 'Drop off your return by\s+(?P<month>[A-Za-z]{3,9})\.?\s+(?P<day>\d{1,2})\b'
