@@ -375,6 +375,24 @@
           "description": "Row number among the open returns instead of an id."
         }
       }
+    },
+    "set_return_qr": {
+      "name": "Set return QR code",
+      "description": "Use a picture you saved (PNG or JPEG, at most 2 MB) as the QR code of a return, for when the link in the email had expired.",
+      "fields": {
+        "return_id": {
+          "name": "Return ID",
+          "description": "Return id (attribute id of sensor.parcels_return_slot_N)."
+        },
+        "slot": {
+          "name": "Slot",
+          "description": "Row number among the open returns instead of an id."
+        },
+        "path": {
+          "name": "Path",
+          "description": "Path of the picture. Its folder must be allowed in allowlist_external_dirs."
+        }
+      }
     }
   },
   "issues": {

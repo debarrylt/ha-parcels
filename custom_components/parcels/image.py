@@ -17,7 +17,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
 
 
 class ReturnQr(ParcelsEntity, ImageEntity):
-    _attr_content_type = "image/png"
     _attr_icon = "mdi:qrcode"
 
     def __init__(self, hass: HomeAssistant, manager, n: int) -> None:
@@ -25,13 +24,22 @@ class ReturnQr(ParcelsEntity, ImageEntity):
         ImageEntity.__init__(self, hass)
         self.n = n
         self._attr_name = f"Return slot {n} QR"
-        self._shown: str | None = None           # id of the return the picture was last read for
+        self._shown: str | None = None           # file name of the picture shown last
+
+    @property
+    def content_type(self) -> str:
+        r = self._return()
+        return "image/jpeg" if r and (r.get("qr_file") or "").endswith(".jpg") else "image/png"
 
     def _return(self) -> dict | None:
         rows = self.manager.return_rows()
         if len(rows) < self.n:
             return None
         return self.manager.data["returns"][rows[self.n - 1]["id"]]
+
+    def _key(self) -> str | None:
+        r = self._return()
+        return r["qr_file"] if r and r.get("qr_file") else None
 
     @property
     def available(self) -> bool:
@@ -44,14 +52,13 @@ class ReturnQr(ParcelsEntity, ImageEntity):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        self._shown = (self._return() or {}).get("id")
+        self._shown = self._key()
         self._attr_image_last_updated = dt_util.utcnow()
 
     @callback
     def async_write_ha_state(self) -> None:
-        r = self._return()
-        rid = (r or {}).get("id") if r and r.get("qr_file") else None
-        if rid != self._shown:          # another return in the slot: the picture changed
-            self._shown = rid
+        key = self._key()
+        if key != self._shown:          # another return in the slot, or another picture: it changed
+            self._shown = key
             self._attr_image_last_updated = dt_util.utcnow()
         super().async_write_ha_state()

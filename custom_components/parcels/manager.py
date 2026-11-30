@@ -22,7 +22,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.aiohttp_client import async_create_clientsession, async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
@@ -35,7 +35,7 @@ from .const import (AI_NONE, AI_OLLAMA, AI_TASK, CONF_AI_ENTITY, CONF_AI_MODE, C
                     CONF_OLLAMA_URL, CONF_SHIP24_KEY, CONF_SHOP_CHECK, CONF_SHOP_EVERY, CONF_SHOP_START,
                     CONF_SHOP_STOP, CONF_T17_PASSWORD, CONF_T17_USERNAME, DEFAULT_OLLAMA_MODEL,
                     uses_own_credentials, LAST_MILE_EVERY, SHIP24_URL, AI_CHECK_INTERVAL, CARRIER_FIX_AFTER, EMAIL_RECORD_DAYS, EVENT, FIRST_RUN_DAYS, HOUSEKEEPING_INTERVAL,
-                    RETURN_QR_DIR, RETURN_QR_TIMEOUT, RETURNS_BACKFILL_DAYS,
+                    QR_MAX_BYTES, RETURN_QR_DIR, RETURN_QR_TIMEOUT, RETURNS_BACKFILL_DAYS,
                     SCAN_INTERVAL, SHOP_CHECK_INTERVAL, SHOP_DEFAULTS, SIGNAL_UPDATE, SLOTS, STORE_KEY, STORE_VERSION, TRACK_INTERVAL)
 from .parser import (Extraction, extract, is_home, normalise_tracking, rules,
                      pick_links, shop_links, valid_tracking)
@@ -607,10 +607,38 @@ class ParcelsManager:
             await self._download_qr(r, ret["qr_url"])
         self._fire_returns(events)
 
-    def _qr_path(self, rid: str) -> str:
-        if not re.fullmatch(r"[0-9a-f]{8}", rid or ""):
+    def _qr_path(self, rid: str, ext: str = "png") -> str:
+        if not re.fullmatch(r"[0-9a-f]{8}", rid or "") or ext not in ("png", "jpg"):
             raise ValueError("bad return id")
-        return self.hass.config.path(".storage", RETURN_QR_DIR, f"{rid}.png")
+        return self.hass.config.path(".storage", RETURN_QR_DIR, f"{rid}.{ext}")
+
+    def _qr_file_path(self, r: dict) -> str:
+        """The stored picture of a return (its qr_file is <id>.png or <id>.jpg)."""
+        return self._qr_path(r["id"], (r.get("qr_file") or "").rpartition(".")[2])
+
+    async def async_set_qr(self, r: dict, path: str) -> None:
+        """parcels.set_return_qr: use a picture from the user's disk (a PNG or JPEG of at most 2 MB) as the QR code."""
+        if not self.hass.config.is_allowed_path(path):
+            raise ServiceValidationError(f"Path {path} is not allowed; add its folder to allowlist_external_dirs")
+
+        def read() -> bytes:
+            with open(path, "rb") as f:
+                return f.read(QR_MAX_BYTES + 1)
+        try:
+            body = await self.hass.async_add_executor_job(read)
+        except OSError as err:
+            raise ServiceValidationError(f"Cannot read {path}: {err.strerror or type(err).__name__}") from err
+        if len(body) > QR_MAX_BYTES:
+            raise ServiceValidationError("The picture is larger than 2 MB")
+        ext = "png" if body.startswith(b"\x89PNG\r\n\x1a\n") else "jpg" if body.startswith(b"\xff\xd8\xff") else None
+        if ext is None:
+            raise ServiceValidationError("The file is not a PNG or JPEG picture")
+        old = r.get("qr_file")
+        await self.hass.async_add_executor_job(self._write_file, self._qr_path(r["id"], ext), body)
+        r.update(qr_file=f"{r['id']}.{ext}", updated=model._iso(dt_util.now()))
+        if old and old != r["qr_file"]:
+            await self.hass.async_add_executor_job(self._delete_files, [self._qr_path(r["id"], old.rpartition(".")[2])])
+        self._changed()
 
     async def _download_qr(self, r: dict, url: str) -> None:
         """Save the QR picture now: its link expires after a week. Failure leaves qr_file empty (the return code link is
@@ -622,7 +650,7 @@ class ParcelsManager:
                 if resp.status != 200:
                     raise ValueError(f"HTTP {resp.status}")
                 body = await resp.read()
-            if not body.startswith(b"\x89PNG") or len(body) > 2_000_000:
+            if not body.startswith(b"\x89PNG") or len(body) > QR_MAX_BYTES:
                 raise ValueError("not a PNG picture")
             await self.hass.async_add_executor_job(self._write_file, self._qr_path(r["id"]), body)
         except Exception as err:  # noqa: BLE001 - network, timeout, expired link, disk
@@ -861,8 +889,8 @@ class ParcelsManager:
         for src, dst in model.merge_order_twins(self.data, now):
             _LOGGER.info("Parcels: %s joined %s (same order)", src, dst)
         model.purge(self.data, now)
-        gone = [self._qr_path(r["id"]) for r in returns.purge(self.data, now)
-                if r.get("qr_file") and re.fullmatch(r"[0-9a-f]{8}", r["id"])]
+        gone = [self._qr_file_path(r) for r in returns.purge(self.data, now)
+                if r.get("qr_file") and re.fullmatch(r"[0-9a-f]{8}\.(?:png|jpg)", r["qr_file"])]
         if gone:
             self.hass.async_add_executor_job(self._delete_files, gone)
         cutoff = now - timedelta(days=EMAIL_RECORD_DAYS)
@@ -931,7 +959,7 @@ class ParcelsManager:
 
         def read() -> bytes | None:
             try:
-                with open(self._qr_path(r["id"]), "rb") as f:
+                with open(self._qr_file_path(r), "rb") as f:
                     return f.read()
             except (OSError, ValueError):
                 return None

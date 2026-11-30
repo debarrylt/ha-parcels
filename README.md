@@ -237,6 +237,7 @@ Entity IDs follow the names above for a default setup.
 | `parcels.received` | `parcel_id` or `slot`, `received` (default true) | Confirm reception (false = undo). Archives the parcel in 17TRACK. |
 | `parcels.follow_up` | `parcel_id` or `slot`, `flag`, `reason` | Flag or unflag; omit `flag` to toggle. |
 | `parcels.returned` | `return_id` or `slot` | Mark a return as dropped off (the refund email closes it later). |
+| `parcels.set_return_qr` | `return_id` or `slot`, `path` | Use a picture file (PNG or JPEG, at most 2 MB, in a folder allowed by `allowlist_external_dirs`) as the return's QR code. See [Returns](#returns). |
 | `parcels.merge` | `parcel_id`, `into` | Merge a duplicate into another parcel. |
 | `parcels.remove` | `parcel_id` or `slot` | Delete a parcel (wrong match, spam). |
 | `parcels.add_tracking` | `parcel_id` or `slot`, `tracking` | Add a number to a parcel that has none. |
@@ -291,6 +292,8 @@ Parcels also follows what you send back. Out of the box it reads Amazon UK's ret
   in `.storage/parcels_returns/` in your Home Assistant configuration folder. It is private: it is not under `www/`, and only
   `image.parcels_return_slot_N_qr` serves it (to logged-in users). It is deleted with the return. If the download fails, the
   return keeps its "return code" link (`return_code_url`) as the fallback.
+- If the QR link had expired before Parcels read the email (no picture was saved), save the code's picture and call
+  `parcels.set_return_qr` with `slot` (or `return_id`) and its `path`; `image.parcels_return_slot_N_qr` then shows it.
 - Open returns fill `sensor.parcels_return_slot_1` ... `_6`, soonest deadline first. A return is **urgent** while it is open and
   less than 14 days remain (`urgent`, `days_left`, and `urgent_count` on `sensor.parcels_returns`).
 - Press `button.parcels_return_slot_N_returned` (or call `parcels.returned`, or tick the item in `todo.parcels_returns`) once you

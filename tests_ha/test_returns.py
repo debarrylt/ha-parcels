@@ -256,3 +256,67 @@ async def test_qr_path_refuses_a_bad_id(hass):
     r = _add_return(m, "Blue Widget", _in(5))
     r.update(id="../../x", qr_file="x")
     assert await m.async_qr_bytes(r) is None
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"fake-jpeg-picture"
+
+
+async def _set_qr_setup(hass, tmp_path):
+    entry, m = await _setup(hass)
+    hass.config.allowlist_external_dirs.add(str(tmp_path))
+    r = _add_return(m, "Blue Widget", _in(5))
+    m._changed()
+    await hass.async_block_till_done()
+    return m, r
+
+
+async def test_set_return_qr_png_and_jpeg(hass, hass_client, tmp_path):
+    m, r = await _set_qr_setup(hass, tmp_path)
+    assert hass.states.get("image.parcels_return_slot_1_qr").state == "unavailable"
+    assert hass.states.get("sensor.parcels_return_slot_1").attributes["has_qr"] is False
+    png = tmp_path / "qr.png"
+    png.write_bytes(PNG)
+    await hass.services.async_call(DOMAIN, "set_return_qr", {"slot": 1, "path": str(png)}, blocking=True)
+    await hass.async_block_till_done()
+    assert r["qr_file"] == f"{r['id']}.png"
+    assert hass.states.get("sensor.parcels_return_slot_1").attributes["has_qr"] is True
+    img = hass.states.get("image.parcels_return_slot_1_qr")
+    assert img.state != "unavailable"
+    client = await hass_client()
+    resp = await client.get(img.attributes["entity_picture"])
+    assert resp.status == 200 and resp.content_type == "image/png" and await resp.read() == PNG
+
+    jpg = tmp_path / "qr.jpeg"
+    jpg.write_bytes(JPEG)
+    await hass.services.async_call(DOMAIN, "set_return_qr", {"return_id": r["id"], "path": str(jpg)}, blocking=True)
+    await hass.async_block_till_done()
+    assert r["qr_file"] == f"{r['id']}.jpg"
+    assert not os.path.exists(hass.config.path(".storage", "parcels_returns", f"{r['id']}.png"))     # the old picture is gone
+    img = hass.states.get("image.parcels_return_slot_1_qr")
+    resp = await client.get(img.attributes["entity_picture"])
+    assert resp.status == 200 and resp.content_type == "image/jpeg" and await resp.read() == JPEG
+
+    m._housekeeping()                          # the purge deletes the .jpg too
+    r.update(status="returned", returned_at=(dt_util.now() - timedelta(days=8)).isoformat())
+    m._housekeeping()
+    await hass.async_block_till_done()
+    assert not m.data["returns"] and not os.path.exists(hass.config.path(".storage", "parcels_returns", f"{r['id']}.jpg"))
+
+
+async def test_set_return_qr_rejects_bad_input(hass, tmp_path):
+    from homeassistant.exceptions import ServiceValidationError
+    m, r = await _set_qr_setup(hass, tmp_path)
+    ok = tmp_path / "qr.png"
+    ok.write_bytes(PNG)
+    outside = os.path.join(os.path.dirname(str(tmp_path)), "not_allowed_qr.png")
+    with open(outside, "wb") as f:
+        f.write(PNG)
+    text, big = tmp_path / "note.png", tmp_path / "big.png"
+    text.write_bytes(b"<html>not a picture</html>")
+    big.write_bytes(PNG + b"0" * 2_000_001)
+    for path in (outside, str(text), str(big), str(tmp_path / "missing.png")):
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(DOMAIN, "set_return_qr", {"slot": 1, "path": path}, blocking=True)
+    assert r["qr_file"] is None
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(DOMAIN, "set_return_qr", {"slot": 3, "path": str(ok)}, blocking=True)

@@ -8,6 +8,7 @@ SLOTS = 8                          # fixed rows for dashboards
 RETURN_SLOTS = 6                   # fixed rows for open returns
 RETURNS_BACKFILL_DAYS = 90         # first run with returns: read this many days of return mail
 RETURN_QR_TIMEOUT = 20             # seconds to download a return QR picture
+QR_MAX_BYTES = 2_000_000           # largest QR picture accepted (download or parcels.set_return_qr)
 RETURN_QR_DIR = "parcels_returns"  # under <config>/.storage (private: never under www/)
 STORE_KEY = "parcels.store"
 STORE_VERSION = 1

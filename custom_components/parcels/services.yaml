@@ -13,6 +13,11 @@ returned:
   fields:
     return_id: {example: "a1b2c3d4", selector: {text: {}}}
     slot: {example: 1, selector: {number: {min: 1, max: 99, mode: box}}}
+set_return_qr:
+  fields:
+    return_id: {example: "a1b2c3d4", selector: {text: {}}}
+    slot: {example: 1, selector: {number: {min: 1, max: 99, mode: box}}}
+    path: {required: true, example: "/media/return_qr.png", selector: {text: {}}}
 merge:
   fields:
     parcel_id: {required: true, selector: {text: {}}}

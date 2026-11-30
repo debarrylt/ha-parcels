@@ -100,6 +100,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         m = _manager(hass)
         m.async_returned(m.resolve_return(call.data.get("return_id"), call.data.get("slot")))
 
+    async def set_return_qr(call: ServiceCall) -> None:
+        m = _manager(hass)
+        await m.async_set_qr(m.resolve_return(call.data.get("return_id"), call.data.get("slot")), call.data["path"])
+
     async def merge(call: ServiceCall) -> None:
         m = _manager(hass)
         m.merge(m.resolve(call.data["parcel_id"]), m.resolve(call.data["into"]))
@@ -138,6 +142,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                                  vol.Schema({**TARGET, vol.Optional("flag"): cv.boolean,
                                              vol.Optional("reason"): cv.string}))
     hass.services.async_register(DOMAIN, "returned", returned, vol.Schema(RETURN_TARGET))
+    hass.services.async_register(DOMAIN, "set_return_qr", set_return_qr,
+                                 vol.Schema({**RETURN_TARGET, vol.Required("path"): cv.string}))
     hass.services.async_register(DOMAIN, "merge", merge,
                                  vol.Schema({vol.Required("parcel_id"): cv.string, vol.Required("into"): cv.string}))
     hass.services.async_register(DOMAIN, "remove", remove, vol.Schema(TARGET))
