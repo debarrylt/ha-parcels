@@ -183,3 +183,68 @@ def test_mail_images_from_a_multipart_email():
     assert mail.images == ["https://m.media-amazon.com/images/G/01/logo.png", QR, PHOTO]
     assert MB.parse(8, b"Subject: x\n\nplain only").images == []
     assert MB.Mail(1, "k", "s", "f", None, "t").images == []
+
+
+# ---------------------------------------------------------------- review fixes
+LOCATION = "Amazon Counter - Post Office Testville, 1 Example Street, Testville, TE1 1ST"
+
+
+def test_location_stops_at_the_first_full_stop_or_line_end():
+    run_on = f"Location: {LOCATION}. Your refund will be issued after drop-off. Order #{ORDER}\n"
+    assert request(text=run_on)["location"] == LOCATION
+    assert request(text=BODY.replace("\n", "\r\n"))["location"] == LOCATION
+    assert request(text=f"Location: {LOCATION}\r\nOrder #{ORDER}")["location"] == LOCATION
+    assert request(text=f"Order #{ORDER}\nLocation: {LOCATION}")["location"] == LOCATION
+
+
+def test_deadline_year_window():
+    only = BODY.replace("Drop off by:\nMon, 1 Feb\n", "")        # just the "Drop off your return by" line
+    assert request(sent_at=t(12, 28))["deadline"] == "2027-02-01"          # December mail, February deadline
+    assert request(text=only.replace("Feb 1", "Jan 5"), sent_at=t(12, 28))["deadline"] == "2027-01-05"
+    assert request(text=only.replace("Feb 1", "Dec 31"), sent_at=t(12, 28))["deadline"] == "2026-12-31"      # same year
+    assert request(text=only.replace("Feb 1", "Nov 25"), sent_at=t(11, 26))["deadline"] == "2026-11-25"      # a day of slack
+    assert request(text=only.replace("Feb 1", "Oct 1"), sent_at=t(11, 26))["deadline"] is None               # long past
+    assert request(text=only.replace("Feb 1", "Aug 1"), sent_at=t(11, 26))["deadline"] is None               # too far ahead
+    leap = only.replace("Feb 1", "Feb 29")
+    assert request(text=leap, sent_at=t(12, 28))["deadline"] is None                                         # 2027 has none
+    assert request(text=leap, sent_at=t(12, 28, 2027))["deadline"] == "2028-02-29"
+
+
+def test_qr_image_must_be_https_amazonaws():
+    fake = ["https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com.evil.example/1.png",
+            "http://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/1.png",
+            "https://trans-qrcode-images.evil.example/amazonaws.com/1.png"]
+    assert request(images=fake)["qr_url"] is None
+    assert request(images=fake + [QR])["qr_url"] == QR
+
+
+def test_resent_request_after_returned_is_not_a_new_return():
+    store, _ = _store_with_request()
+    rid = next(iter(store["returns"]))
+    R.mark_returned(store, rid, t(11, 27))
+    assert R.apply_return(store, request(text=BODY.replace("Feb 1", "Mar 3")), "<resent>", t(11, 28)) == []
+    [r] = store["returns"].values()
+    assert r["status"] == "returned" and r["deadline"] == "2027-03-03" and r["emails"] == ["<req1>", "<resent>"]
+    R.apply_return(store, refund(), "<ref>", t(12, 1))
+    assert R.apply_return(store, request(text=BODY.replace("Feb 1", "Mar 9")), "<again>", t(12, 2)) == []
+    assert len(store["returns"]) == 1 and r["status"] == "refunded" and r["deadline"] == "2027-03-03"
+
+
+def test_refund_read_before_its_request_closes_it_on_arrival():
+    store = M.new_store()
+    assert R.apply_return(store, refund(), "<ref>", t(11, 20)) == []
+    assert "returns" not in R.returns_of(store) and len(store["returns_refunds_pending"]) == 1
+    ev = R.apply_return(store, request(), "<req>", t(11, 26))
+    [r] = store["returns"].values()
+    assert [e[0] for e in ev] == ["return_refunded"]                      # no return_new for an already refunded return
+    assert r["status"] == "refunded" and r["refund"] == "£6.50" and not store["returns_refunds_pending"]
+
+
+def test_pending_refund_expires_after_60_days():
+    store = M.new_store()
+    R.apply_return(store, refund(), "<ref>", t(11, 1))
+    ev = R.apply_return(store, request(sent_at=t(2, 1, 2027)), "<req>", t(2, 1, 2027))
+    assert [e[0] for e in ev] == ["return_new"] and next(iter(store["returns"].values()))["status"] == "open"
+    other = M.new_store()
+    R.apply_return(other, refund(text=f"Order #206-7654321-7654321\nTotal refund* £1.00\n"), "<x>", t(11, 1))
+    assert R.apply_return(other, request(), "<req>", t(11, 26))[0][0] == "return_new"      # another order

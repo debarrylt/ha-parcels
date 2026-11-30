@@ -357,12 +357,13 @@ returns:
   deadline:
     - 'Drop off your return by\s+(?P<month>[A-Za-z]{3,9})\.?\s+(?P<day>\d{1,2})\b'
     - 'Drop off by:?\s*(?:[A-Za-z]{3,9},?\s+)?(?P<day>\d{1,2})(?:st|nd|rd|th)?\s+(?P<month>[A-Za-z]{3,9})\b'
-  location: ['Location:[ \t]*([^\n]+?)\.?[ \t]*(?:\n|$)']
+  # Up to the first full stop or line end (some mails run the next sentence on the same line, or end lines in \r).
+  location: ['Location:[ \t]*([^\r\n]+?)(?:\.(?=\s|$)|[ \t]*(?=[\r\n]|$))']
   order: ['Order\s*#\s*(\d{3}-\d{7}-\d{7})']
   refund_amount:
     - 'Total\s+(?:estimated\s+)?refund\*?\s*:?\s*((?:[£$€]|[A-Z]{3}\s)\s*\d[\d,]*(?:\.\d\d)?)'
     - 'Refund subtotal\s*:?\s*((?:[£$€]|[A-Z]{3}\s)\s*\d[\d,]*(?:\.\d\d)?)'
-  qr_image: ['^https?://trans-qrcode-images[^/]*/']
+  qr_image: ['^https://trans-qrcode-images[\w.-]*\.amazonaws\.com/']
   product_image: ['^https?://m\.media-amazon\.com/images/I/']
   item_link: ['/gp/product/([A-Z0-9]{10})']
   return_code_link: ['_return_code']

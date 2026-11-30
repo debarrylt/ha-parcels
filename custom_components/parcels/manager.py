@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
+import re
 from types import SimpleNamespace
 import json
 import logging
@@ -249,7 +250,7 @@ class ParcelsManager:
     async def _backfill_returns(self, entry: ConfigEntry) -> None:
         """First run with returns: read the last RETURNS_BACKFILL_DAYS of mail from the return senders (BODY.PEEK, so
         nothing is marked read) so existing returns appear. Old QR links have expired: the return code link remains."""
-        if "returns" in self.data:
+        if self.data.get("returns_backfilled"):
             return
         senders = list(rules().returns.senders)
         try:
@@ -257,15 +258,19 @@ class ParcelsManager:
         except Exception as err:  # noqa: BLE001 - retried by the next scan
             _LOGGER.warning("Parcels: could not read old return emails: %r", err)
             return
-        self.data["returns"] = {}
+        r = rules()
         for mail in mails:
+            if not returns.parse_return(mail.subject, mail.sender, mail.text, mail.links, mail.images,
+                                        mail.sent_at or dt_util.now(), r):
+                continue                     # not a return email: not ours to read (and never the shipping pipeline)
             try:
                 await self._process(mail)
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Parcels: could not process return email uid %s", mail.uid)
             rec = self.data["emails"].get(mail.key)
-            if rec and rec.get("stage") == "return":
+            if rec:
                 rec["seen"] = True           # old mail: leave it unread as it is
+        self.data["returns_backfilled"] = True
 
     async def _backfill_links(self, entry: ConfigEntry) -> None:
         """Look once through the emails of parcels recorded before their links were kept. A failure retries next scan."""
@@ -598,11 +603,13 @@ class ParcelsManager:
             "stage": "return", "parcel": None, "pending": False}
         events = returns.apply_return(self.data, ret, mail.key, now)
         r = returns.find_by_email(self.data, mail.key)
-        if ret["kind"] == "request" and r and ret.get("qr_url") and not r.get("qr_file"):
+        if ret["kind"] == "request" and r and r["status"] == "open" and ret.get("qr_url") and not r.get("qr_file"):
             await self._download_qr(r, ret["qr_url"])
         self._fire_returns(events)
 
     def _qr_path(self, rid: str) -> str:
+        if not re.fullmatch(r"[0-9a-f]{8}", rid or ""):
+            raise ValueError("bad return id")
         return self.hass.config.path(".storage", RETURN_QR_DIR, f"{rid}.png")
 
     async def _download_qr(self, r: dict, url: str) -> None:
@@ -611,7 +618,7 @@ class ParcelsManager:
         shown = url.split("?", 1)[0]
         try:
             async with asyncio.timeout(RETURN_QR_TIMEOUT):
-                resp = await async_get_clientsession(self.hass).get(url)
+                resp = await async_get_clientsession(self.hass).get(url, allow_redirects=False)
                 if resp.status != 200:
                     raise ValueError(f"HTTP {resp.status}")
                 body = await resp.read()
@@ -619,7 +626,8 @@ class ParcelsManager:
                 raise ValueError("not a PNG picture")
             await self.hass.async_add_executor_job(self._write_file, self._qr_path(r["id"]), body)
         except Exception as err:  # noqa: BLE001 - network, timeout, expired link, disk
-            _LOGGER.warning("Parcels: could not save the QR code of return %s from %s: %s", r["id"], shown, err)
+            why = str(err) if isinstance(err, ValueError) else type(err).__name__      # aiohttp errors can carry the URL
+            _LOGGER.warning("Parcels: could not save the QR code of return %s from %s: %s", r["id"], shown, why)
             return
         r["qr_file"] = f"{r['id']}.png"
 
@@ -853,7 +861,8 @@ class ParcelsManager:
         for src, dst in model.merge_order_twins(self.data, now):
             _LOGGER.info("Parcels: %s joined %s (same order)", src, dst)
         model.purge(self.data, now)
-        gone = [self._qr_path(r["id"]) for r in returns.purge(self.data, now) if r.get("qr_file")]
+        gone = [self._qr_path(r["id"]) for r in returns.purge(self.data, now)
+                if r.get("qr_file") and re.fullmatch(r"[0-9a-f]{8}", r["id"])]
         if gone:
             self.hass.async_add_executor_job(self._delete_files, gone)
         cutoff = now - timedelta(days=EMAIL_RECORD_DAYS)
@@ -924,7 +933,7 @@ class ParcelsManager:
             try:
                 with open(self._qr_path(r["id"]), "rb") as f:
                     return f.read()
-            except OSError:
+            except (OSError, ValueError):
                 return None
         return await self.hass.async_add_executor_job(read)
 

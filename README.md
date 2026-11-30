@@ -297,7 +297,9 @@ Parcels also follows what you send back. Out of the box it reads Amazon UK's ret
   have dropped it off. It then leaves the slots.
 - The **refund** email ("Your refund for ...") closes the return automatically (matched by order number and item, or by order
   number alone when only one return has it). A refund for something that has no return request (for instance a parcel the carrier
-  sent back) is ignored.
+  sent back) is ignored. A refund read before its request (for instance when old mail is read in another order) waits up to 60 days; when the
+  request arrives the return is refunded at once and only `return_refunded` fires (no `return_new`). A resent request email never
+  creates a second return.
 - Returned and refunded returns disappear after 7 days.
 - The first time Parcels runs with this feature it reads the last 90 days of mail from the return senders, so existing returns
   appear (their QR links have expired by then; the return code link works). Nothing is marked as read.

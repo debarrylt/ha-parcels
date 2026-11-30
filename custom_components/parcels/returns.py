@@ -13,6 +13,7 @@ from typing import Any
 from .rules import Rules
 
 KEEP_DONE = timedelta(days=7)        # returned / refunded returns stay this long
+KEEP_PENDING = timedelta(days=60)     # a refund with no return yet waits this long for its request
 URGENT_DAYS = 14                      # open and less than this many days to the deadline = urgent
 OPEN, RETURNED, REFUNDED = "open", "returned", "refunded"
 
@@ -35,19 +36,21 @@ def _item_from_subject(patterns, subject: str) -> str | None:
 
 
 def _deadline(rules: Rules, text: str, sent_at: datetime) -> str | None:
+    """The deadline names no year: take the one that puts it between a week before the email and 200 days after."""
     months = [m[:3].lower() for m in rules.months]
+    sent = sent_at.date()
     for rx in rules.returns.deadline:
         m = rx.search(text)
         if not m or m.group("month")[:3].lower() not in months:
             continue
         month, day = months.index(m.group("month")[:3].lower()) + 1, int(m.group("day"))
-        try:
-            d = date(sent_at.year, month, day)
-            if d < sent_at.date() - timedelta(days=30):
-                d = date(sent_at.year + 1, month, day)
-        except ValueError:
-            continue
-        return d.isoformat()
+        for year in (sent.year, sent.year + 1):
+            try:
+                d = date(year, month, day)
+            except ValueError:          # 29 February: try the next year
+                continue
+            if sent - timedelta(days=7) <= d <= sent + timedelta(days=200):
+                return d.isoformat()
     return None
 
 
@@ -112,23 +115,41 @@ def apply_return(store: dict[str, Any], parsed: dict[str, Any], email_key: str, 
     rets = store.setdefault("returns", {})
     if any(email_key in r["emails"] for r in rets.values()):
         return []                                       # this email was applied already
+    pending = store.setdefault("returns_refunds_pending", {})
+    for k in [k for k, v in pending.items() if now - datetime.fromisoformat(v["at"]) > KEEP_PENDING]:
+        del pending[k]
     if parsed["kind"] == "request":
-        r = next((r for r in rets.values() if r["status"] == OPEN and _same(r, parsed)), None)
+        r = next((r for r in rets.values() if _same(r, parsed)), None)     # any status: a resent email is no new return
         created = r is None
         if created:
             r = new_return(now)
             rets[r["id"]] = r
+        elif r["status"] == REFUNDED:
+            r["emails"].append(email_key)
+            return []
         for k in ("item", "order", "asin", "deadline", "location", "refund", "qr_url", "product_image_url", "return_code_url"):
             if parsed.get(k):
                 r[k] = parsed[k]
         r["emails"].append(email_key)
         r["updated"] = _iso(now)
-        return [("return_new", r)] if created else []
+        if not created:
+            return []
+        # a refund that arrived first (or was read first): the return is refunded at once, only return_refunded fires
+        early = next((k for k, v in pending.items() if v["order"] == r["order"]
+                      and (v["asin"] == r.get("asin") or not (v["asin"] and r.get("asin")))), None)
+        if early:
+            v = pending.pop(early)
+            r.update(status=REFUNDED, refunded_at=v["at"], refund=v.get("refund") or r.get("refund"))
+            return [("return_refunded", r)]
+        return [("return_new", r)]
     live = [r for r in rets.values() if r["status"] != REFUNDED and r.get("order") == parsed.get("order")]
     match = next((r for r in live if parsed.get("asin") and r.get("asin") == parsed["asin"]), None)
     if match is None and len(live) == 1 and not (parsed.get("asin") and live[0].get("asin") and parsed["asin"] != live[0]["asin"]):
         match = live[0]
-    if match is None or not parsed.get("order"):
+    if match is None:
+        if parsed.get("order"):          # keep it: the request email may be read later
+            pending[f"{parsed['order']}|{parsed.get('asin') or ''}"] = {
+                "order": parsed["order"], "asin": parsed.get("asin"), "refund": parsed.get("refund"), "at": _iso(now)}
         return []
     match.update(status=REFUNDED, refunded_at=_iso(now), updated=_iso(now), refund=parsed.get("refund") or match.get("refund"))
     match["emails"].append(email_key)

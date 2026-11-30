@@ -179,3 +179,80 @@ async def test_first_run_reads_old_return_mail_once(hass):
     [r] = m.data["returns"].values()
     assert r["item"] == "Blue Widget" and r["qr_file"] is None
     assert m.data["emails"]["<r1@example.com>"]["seen"] is True
+
+
+async def test_backfill_still_runs_when_a_return_email_is_in_the_first_scan(hass):
+    add_imap(hass)
+    entry = MockConfigEntry(domain=DOMAIN, title="Parcels", version=1, data={}, options={})
+    entry.add_to_hass(hass)
+    fresh = _email("Your return of Green Gizmo...", REQUEST_TEXT.replace(ORDER, "205-7654321-7654321"), [PHOTO],
+                   [("https://www.amazon.co.uk/gp/product/B0TEST0002?ref_=x", "Green Gizmo")], key="<fresh@example.com>", uid=9)
+    old = _email("Your return of Blue Widget...", REQUEST_TEXT, [PHOTO], [(CODE, "Return code")])
+    other = _email("Your Amazon.co.uk order has been dispatched", "Order #" + ORDER, key="<other@example.com>", uid=3)
+    fetch_from = AsyncMock(return_value=[old, other])
+    with patch(FETCH_NEW, AsyncMock(return_value=[fresh])), patch(FETCH_FROM, fetch_from), patch(MARK_SEEN, AsyncMock()) as seen:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        m = entry.runtime_data
+        await m.async_scan()
+    assert fetch_from.await_count == 1
+    assert sorted(r["item"] for r in m.data["returns"].values()) == ["Blue Widget", "Green Gizmo"]
+    assert "<other@example.com>" not in m.data["emails"] and not m.data["parcels"]     # not a return email: left alone
+    assert m.data["emails"]["<r1@example.com>"]["seen"] is True                         # backfilled: never marked read
+    assert 1 not in [u for call in seen.await_args_list for u in call.args[1]]
+    assert m.data["returns_backfilled"] is True
+
+
+@pytest.mark.parametrize("url", [
+    "https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com.evil.example/1.png?X-Amz-Signature=abc",
+    "http://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/1.png?X-Amz-Signature=abc"])
+async def test_lookalike_qr_hosts_are_not_downloaded(hass, aioclient_mock, url):
+    entry, m = await _setup(hass)
+    aioclient_mock.get(url, content=PNG)
+    mail = _email("Your return of Blue Widget...", REQUEST_TEXT, [url], [(CODE, "Return code")])
+    with patch(FETCH_NEW, AsyncMock(return_value=[mail])), patch(MARK_SEEN, AsyncMock()):
+        await m.async_scan()
+    [r] = m.data["returns"].values()
+    assert aioclient_mock.call_count == 0 and r["qr_file"] is None and r["qr_url"] is None
+
+
+async def test_qr_redirect_is_not_followed_and_errors_log_no_url(hass, aioclient_mock, caplog):
+    entry, m = await _setup(hass)
+    aioclient_mock.get(QR, status=302, headers={"Location": "http://127.0.0.1/secret.png"})
+    mail = _email("Your return of Blue Widget...", REQUEST_TEXT, [QR], [(CODE, "Return code")])
+    with patch(FETCH_NEW, AsyncMock(return_value=[mail])), patch(MARK_SEEN, AsyncMock()):
+        await m.async_scan()
+    assert aioclient_mock.call_count == 1 and next(iter(m.data["returns"].values()))["qr_file"] is None
+    assert "HTTP 302" in caplog.text and "127.0.0.1" not in caplog.text and "X-Amz" not in caplog.text
+
+    caplog.clear()
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(QR, exc=OSError(f"cannot connect to {QR}"))
+    r = next(iter(m.data["returns"].values()))
+    await m._download_qr(r, QR)
+    assert "OSError" in caplog.text and "X-Amz" not in caplog.text and "Signature" not in caplog.text
+
+
+async def test_resent_request_downloads_nothing_new(hass, aioclient_mock):
+    entry, m = await _setup(hass)
+    aioclient_mock.get(QR, content=PNG)
+    first = _email("Your return of Blue Widget...", REQUEST_TEXT, [QR], [(CODE, "Return code")])
+    with patch(FETCH_NEW, AsyncMock(return_value=[first])), patch(MARK_SEEN, AsyncMock()):
+        await m.async_scan()
+    [r] = m.data["returns"].values()
+    m.async_returned(r)
+    resent = _email("Your return of Blue Widget...", REQUEST_TEXT, [QR], [(CODE, "Return code")], key="<again@example.com>", uid=2)
+    with patch(FETCH_NEW, AsyncMock(return_value=[resent])), patch(MARK_SEEN, AsyncMock()):
+        await m.async_scan()
+    assert len(m.data["returns"]) == 1 and r["status"] == "returned" and aioclient_mock.call_count == 1
+
+
+async def test_qr_path_refuses_a_bad_id(hass):
+    entry, m = await _setup(hass)
+    assert m._qr_path("0123abcd").endswith("parcels_returns/0123abcd.png")
+    for bad in ("../../x", "0123ABCD", "0123abc", "0123abcd/../a", ""):
+        with pytest.raises(ValueError):
+            m._qr_path(bad)
+    r = _add_return(m, "Blue Widget", _in(5))
+    r.update(id="../../x", qr_file="x")
+    assert await m.async_qr_bytes(r) is None
