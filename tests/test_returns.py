@@ -268,3 +268,18 @@ def test_forward_of_a_non_return_mail_is_ignored():
            "Subject: Your return of Blue Widget...\n\n" + BODY)
     assert request(subject="Fwd: Your return of Blue Widget...", sender="someone@example.com", text=fwd) is None
     assert request(sender="someone@example.com") is None
+
+
+def test_redirect_wrapped_links_and_a_wrapped_location_line():
+    """A forward of the HTML part: every link is an Amazon click redirect, and the plain text is wrapped at ~76."""
+    from urllib.parse import quote
+    wrap = lambda u: "https://www.amazon.co.uk/gp/r.html?C=X&K=Y&R=Z&T=C&U=" + quote(u, safe="") + "&H=abc"  # noqa: E731
+    text = BODY.replace("Location: Amazon Counter - Post Office Testville, 1 Example Street,",
+                        "Location: Amazon Counter - Post Office Testville, 1 Example Street of the\nLong Name,")
+    links = [(wrap(CODE), "Click here for Return Code"), (wrap(ITEM_URL), "Blue Widget")]
+    got = request(text=text, links=links)
+    assert got["return_code_url"] == CODE and got["asin"] == "B0TEST0001"
+    assert got["location"] == "Amazon Counter - Post Office Testville, 1 Example Street of the Long Name, Testville, TE1 1ST"
+    # an older template without the Return Code link: any page of the return (it shows the code)
+    page = "https://www.amazon.co.uk/spr/returns/prep?ingress=prep_email&contractId=c1&rmaId=r1&ref_=x_status"
+    assert request(links=[(wrap(page), "View return")])["return_code_url"] == page

@@ -9,6 +9,7 @@ import re
 import secrets
 from datetime import date, datetime, timedelta
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 from .parser import _original_date, _original_sender
 from .rules import Rules
@@ -55,6 +56,27 @@ def _deadline(rules: Rules, text: str, sent_at: datetime) -> str | None:
     return None
 
 
+def _unwrap(url: str) -> str:
+    """The real link behind a click-tracking redirect (Amazon wraps every link as /gp/r.html?...&U=<link>)."""
+    if "/gp/r.html" in url or "/gp/f.html" in url:
+        target = parse_qs(urlparse(url).query).get("U")
+        if target and target[0].startswith("http"):
+            return target[0]
+    return url
+
+
+def _unwrapped_lines(text: str) -> str:
+    """Join lines a forward wrapped at ~76 (a 60-78 character line not ending in a full stop), for one-line fields."""
+    out: list[str] = []
+    for line in re.split(r"\r?\n", text):
+        prev = out[-1].rstrip() if out else ""
+        if prev and 60 <= len(prev) <= 78 and not prev.endswith(".") and line.strip():
+            out[-1] = prev + " " + line.strip()
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
 def parse_return(subject: str, sender: str, text: str, links: list[tuple[str, str]], images: list[str],
                  sent_at: datetime, rules: Rules) -> dict[str, Any] | None:
     """A request {"kind": "request", order, asin, item, deadline, location, refund, qr_url, product_image_url,
@@ -73,6 +95,7 @@ def parse_return(subject: str, sender: str, text: str, links: list[tuple[str, st
     if not (is_request or is_refund):
         return None
     order = _first(rr.order, text) or _first(rr.order, subject)
+    links = [(_unwrap(u), label) for u, label in links]
     asin, link_text = None, None
     for url, label in links:
         m = next((m for rx in rr.item_link if (m := rx.search(url))), None)
@@ -88,10 +111,11 @@ def parse_return(subject: str, sender: str, text: str, links: list[tuple[str, st
     if not order:
         return None
     return {"kind": "request", "order": order, "asin": asin, "item": item,
-            "deadline": _deadline(rules, text, sent_at), "location": _first(rr.location, text), "refund": refund,
+            "deadline": _deadline(rules, text, sent_at), "location": _first(rr.location, _unwrapped_lines(text)), "refund": refund,
             "qr_url": next((u for u in images if any(rx.search(u) for rx in rr.qr_image)), None),
             "product_image_url": next((u for u in images if any(rx.search(u) for rx in rr.product_image)), None),
-            "return_code_url": next((u for u, _ in links if any(rx.search(u) for rx in rr.return_code_link)), None)}
+            # Patterns in order of preference (the "Return Code" link itself, then any page of the return).
+            "return_code_url": next((u for rx in rr.return_code_link for u, _ in links if rx.search(u)), None)}
 
 
 # ---------------------------------------------------------------- store

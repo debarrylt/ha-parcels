@@ -366,4 +366,4 @@ returns:
   qr_image: ['^https://trans-qrcode-images[\w.-]*\.amazonaws\.com/']
   product_image: ['^https?://m\.media-amazon\.com/images/I/']
   item_link: ['/gp/product/([A-Z0-9]{10})']
-  return_code_link: ['_return_code']
+  return_code_link: ['_return_code', '/spr/returns/prep\?.*\brmaId=']
