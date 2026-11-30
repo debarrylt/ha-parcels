@@ -5,6 +5,10 @@ DOMAIN = "parcels"
 SIGNAL_UPDATE = "parcels_update_entities"
 EVENT = "parcels_update"          # bus event: kind = new | out_for_delivery | pickup | delivered | problem | follow_up
 SLOTS = 8                          # fixed rows for dashboards
+RETURN_SLOTS = 6                   # fixed rows for open returns
+RETURNS_BACKFILL_DAYS = 90         # first run with returns: read this many days of return mail
+RETURN_QR_TIMEOUT = 20             # seconds to download a return QR picture
+RETURN_QR_DIR = "parcels_returns"  # under <config>/.storage (private: never under www/)
 STORE_KEY = "parcels.store"
 STORE_VERSION = 1
 

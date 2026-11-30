@@ -332,3 +332,37 @@ ship_to_address_book:
   - '((?:[A-Z][\w''’.-]*|de|du|da|di|le|la|van|von|der)(?:\s+(?:[A-Z][\w''’.-]*|de|du|da|di|le|la|van|von|der)){0,3})\s+–\s+([A-Z][A-Z .''’-]{1,40}?)\s+Order\s*#'
 # Postcode formats, tried in turn on the upper-cased address. The groups are joined to compare with the home postcode.
 postcode: ['\b([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b']
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Returns: emails about goods you send back (Amazon UK out of the box). A "return request" email (QR code, drop-off
+# deadline, location) creates a return; a "refund" email for the same order and item closes it. Plain regexes (ignore
+# case); your additions are appended to these lists, so a second country is just more entries in your own file.
+#   senders          Plain text; an email whose From contains one of them is looked at.
+#   request_subject  Subject of the return request. Group 1 (optional) = the item name.
+#   refund_subject   Subject of the refund email. Group 1 (optional) = the item name.
+#   deadline         "Drop off by <date>". Needs the named groups (?P<day>..) and (?P<month>..); the year is the
+#                    email's year (the next one when that date would be long past).
+#   location         Where to drop it off. Group 1 = the text.
+#   order            Group 1 = the merchant's order number.
+#   refund_amount    Group 1 = the amount with its currency symbol.
+#   qr_image         The QR code picture's URL (matched against the email's <img> sources). Such links expire after a
+#                    week, so Parcels downloads the picture when the email arrives.
+#   product_image    The item's photo URL.
+#   item_link        A product link; group 1 = product id (ASIN). The link text is the item name when the subject has none.
+#   return_code_link A link to the page that shows the return code (fallback when the QR picture is gone).
+returns:
+  senders: [return@amazon.co.uk]
+  request_subject: ['^(?:(?:fwd?|re):\s*)?Your return of\s+(.+)']
+  refund_subject: ['^(?:(?:fwd?|re):\s*)?Your refund(?:\s+for\s+(.+))?']
+  deadline:
+    - 'Drop off your return by\s+(?P<month>[A-Za-z]{3,9})\.?\s+(?P<day>\d{1,2})\b'
+    - 'Drop off by:?\s*(?:[A-Za-z]{3,9},?\s+)?(?P<day>\d{1,2})(?:st|nd|rd|th)?\s+(?P<month>[A-Za-z]{3,9})\b'
+  location: ['Location:[ \t]*([^\n]+?)\.?[ \t]*(?:\n|$)']
+  order: ['Order\s*#\s*(\d{3}-\d{7}-\d{7})']
+  refund_amount:
+    - 'Total\s+(?:estimated\s+)?refund\*?\s*:?\s*((?:[£$€]|[A-Z]{3}\s)\s*\d[\d,]*(?:\.\d\d)?)'
+    - 'Refund subtotal\s*:?\s*((?:[£$€]|[A-Z]{3}\s)\s*\d[\d,]*(?:\.\d\d)?)'
+  qr_image: ['^https?://trans-qrcode-images[^/]*/']
+  product_image: ['^https?://m\.media-amazon\.com/images/I/']
+  item_link: ['/gp/product/([A-Z0-9]{10})']
+  return_code_link: ['_return_code']

@@ -1,0 +1,185 @@
+"""Returns: parsing return / refund emails, the store helpers, Mail.images. All data is made up.
+
+Run: .venv/bin/python -m pytest -q
+"""
+from datetime import date, datetime, timedelta, timezone
+from email.message import EmailMessage
+
+from parcels_core import mailbox as MB
+from parcels_core import model as M
+from parcels_core import parser as P
+from parcels_core import returns as R
+
+UTC = timezone.utc
+SENDER = "Amazon.co.uk <return@amazon.co.uk>"
+ORDER = "205-1234567-1234567"
+QR = ("https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/1234567890.png"
+      "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261125T220932Z&X-Amz-Expires=604800&X-Amz-Signature=abc")
+PHOTO = "https://m.media-amazon.com/images/I/41TESTphoto._AC_.jpg"
+CODE = "https://www.amazon.co.uk/spr/returns/prep?contractId=c1&rmaId=r1&orderId=" + ORDER + "&ingress=prep_email&ref_=x_return_code"
+ITEM_URL = "https://www.amazon.co.uk/gp/product/B0TEST0001?ref_=x_Asin_Title"
+SUBJECT = "Your return of Blue Widget with a very long name..."
+BODY = f"""Your return request is confirmed.
+Drop off your return by Feb 1.
+Location: Amazon Counter - Post Office Testville, 1 Example Street, Testville, TE1 1ST.
+Click here for Return Code ( {CODE} )
+Order #{ORDER}
+Refund subtotal £12.99
+Total estimated refund* £12.99
+Drop off by:
+Mon, 1 Feb
+Drop-off Location
+Post Office - No box or label needed
+Blue Widget with a very long name ( {ITEM_URL} )
+Quantity: 1 Reason for return: Changed my mind
+"""
+
+
+def t(month=11, day=26, year=2026):
+    return datetime(year, month, day, 12, 0, tzinfo=UTC)
+
+
+def request(**kw):
+    args = dict(subject=SUBJECT, sender=SENDER, text=BODY, images=["https://m.media-amazon.com/images/G/01/logo.png", QR, PHOTO],
+                sent_at=t())
+    args.update(kw)
+    links = kw.get("links") or P.find_links(None, args["text"])
+    return R.parse_return(args["subject"], args["sender"], args["text"], links, args["images"], args["sent_at"], P.rules())
+
+
+def refund(subject="Your refund for Blue Widget.", text=None, **kw):
+    text = text or f"We've issued your refund.\nOrder #{ORDER}\nTotal refund* £6.50\nBlue Widget ( {ITEM_URL} )\n"
+    return R.parse_return(subject, SENDER, text, P.find_links(None, text), [], t(12, 2), P.rules())
+
+
+def test_parse_request_all_fields():
+    r = request()
+    assert r == {"kind": "request", "order": ORDER, "asin": "B0TEST0001", "item": "Blue Widget with a very long name",
+                 "deadline": "2027-02-01", "location": "Amazon Counter - Post Office Testville, 1 Example Street, Testville, TE1 1ST",
+                 "refund": "£12.99", "qr_url": QR, "product_image_url": PHOTO, "return_code_url": CODE}
+
+
+def test_deadline_year_and_formats():
+    assert request(sent_at=t(12, 20))["deadline"] == "2027-02-01"          # December mail, "by Feb 1": next year
+    assert request(sent_at=t(1, 10, 2027))["deadline"] == "2027-02-01"
+    only_second = BODY.replace("Drop off your return by Feb 1.\n", "")
+    assert request(text=only_second)["deadline"] == "2027-02-01"            # "Drop off by:\nMon, 1 Feb"
+    assert request(text=BODY.replace("Feb 1.", "Dec 20."))["deadline"] == "2026-12-20"
+    assert request(text=only_second.replace("Mon, 1 Feb", "Sunday, 13th December"))["deadline"] == "2026-12-13"
+    assert request(text=BODY.replace("Drop off your return by Feb 1.", "").replace("Drop off by:\nMon, 1 Feb", ""))["deadline"] is None
+
+
+def test_item_falls_back_to_the_link_text():
+    r = request(subject="Your return of ...")
+    assert r["item"] == "Blue Widget with a very long name"
+
+
+def test_parse_refund():
+    assert refund() == {"kind": "refund", "order": ORDER, "asin": "B0TEST0001", "item": "Blue Widget", "refund": "£6.50"}
+    assert refund(subject="Your refund confirmation")["item"] == "Blue Widget"
+
+
+def test_other_mail_is_not_a_return():
+    assert request(sender="Amazon.co.uk <shipment-tracking@amazon.co.uk>") is None
+    assert request(subject="Dispatched: 'Blue Widget...'") is None
+    assert request(text="Nothing useful here") is None            # a request needs an order number
+    assert refund(text="We've issued your refund.")["order"] is None      # parsed, matches nothing later
+
+
+def _store_with_request(now=None):
+    store = M.new_store()
+    ev = R.apply_return(store, request(), "<req1>", now or t())
+    return store, ev
+
+
+def test_request_creates_and_dedupes():
+    store, ev = _store_with_request()
+    [r] = store["returns"].values()
+    assert [e[0] for e in ev] == ["return_new"] and ev[0][1] is r
+    assert r["status"] == "open" and r["merchant"] == "Amazon" and r["emails"] == ["<req1>"] and len(r["id"]) == 8
+    assert R.apply_return(store, request(), "<req1>", t()) == []                 # same email again
+    assert R.apply_return(store, request(text=BODY.replace("Feb 1", "Mar 3")), "<req2>", t()) == []   # same order + item: update
+    assert len(store["returns"]) == 1 and r["emails"] == ["<req1>", "<req2>"] and r["deadline"] == "2027-03-03"
+    other = request(text=BODY.replace("B0TEST0001", "B0TEST0002"))
+    assert R.apply_return(store, other, "<req3>", t())[0][0] == "return_new"
+    assert len(store["returns"]) == 2
+
+
+def test_refund_matches_by_order_and_asin_then_order_only():
+    store, _ = _store_with_request()
+    R.apply_return(store, request(text=BODY.replace("B0TEST0001", "B0TEST0002"), subject="Your return of Red Gadget"), "<req2>", t())
+    blue = next(r for r in store["returns"].values() if r["asin"] == "B0TEST0001")
+    red = next(r for r in store["returns"].values() if r["asin"] == "B0TEST0002")
+    # two returns share the order: no asin in the refund -> ambiguous, nothing changes
+    assert R.apply_return(store, refund(text=f"Order #{ORDER}\nTotal refund* £1.00\n"), "<ref0>", t(12, 2)) == []
+    ev = R.apply_return(store, refund(), "<ref1>", t(12, 2))
+    assert [e[0] for e in ev] == ["return_refunded"] and blue["status"] == "refunded" and red["status"] == "open"
+    assert blue["refunded_at"] == t(12, 2).isoformat() and blue["refund"] == "£6.50"
+    # one return left for the order: a refund without an item matches it
+    ev = R.apply_return(store, refund(text=f"Order #{ORDER}\nTotal refund* £9.00\n"), "<ref2>", t(12, 3))
+    assert ev and red["status"] == "refunded" and red["refund"] == "£9.00"
+
+
+def test_unmatched_refund_is_ignored():
+    store, _ = _store_with_request()
+    other_order = f"Order #206-7654321-7654321\nTotal refund* £6.50\n"
+    assert R.apply_return(store, refund(text=other_order), "<ref>", t(12, 2)) == []
+    assert R.apply_return(M.new_store(), refund(), "<ref>", t(12, 2)) == []
+    assert next(iter(store["returns"].values()))["status"] == "open"
+
+
+def test_mark_returned():
+    store, _ = _store_with_request()
+    rid = next(iter(store["returns"]))
+    ev = R.mark_returned(store, rid, t(11, 27))
+    assert [e[0] for e in ev] == ["return_returned"]
+    r = store["returns"][rid]
+    assert r["status"] == "returned" and r["returned_at"] == t(11, 27).isoformat()
+    assert R.mark_returned(store, rid, t(11, 28)) == []             # already
+    assert R.open_returns(store, date(2026, 11, 27)) == []
+    ev = R.apply_return(store, refund(), "<ref>", t(12, 1))          # a refund still closes a returned one
+    assert r["status"] == "refunded" and ev
+
+
+def test_urgent_threshold():
+    r = {"status": "open", "deadline": "2026-12-14"}
+    assert R.days_left(r, date(2026, 12, 1)) == 13 and R.urgent(r, date(2026, 12, 1))
+    assert R.days_left(r, date(2026, 11, 30)) == 14 and not R.urgent(r, date(2026, 11, 30))
+    assert R.urgent(r, date(2026, 12, 20))                           # overdue
+    assert not R.urgent({**r, "status": "returned"}, date(2026, 12, 1))
+    assert not R.urgent({"status": "open", "deadline": None}, date(2026, 12, 1))
+
+
+def test_open_returns_sorted_by_deadline():
+    store = M.new_store()
+    for i, d in enumerate(("2027-02-10", "2027-01-05", None)):
+        R.apply_return(store, {"kind": "request", "order": f"205-000000{i}-0000000", "asin": None, "item": f"Item {i}",
+                               "deadline": d}, f"<{i}>", t())
+    assert [r["item"] for r in R.open_returns(store, date(2026, 11, 26))] == ["Item 1", "Item 0", "Item 2"]
+
+
+def test_purge_after_seven_days():
+    store, _ = _store_with_request()
+    rid = next(iter(store["returns"]))
+    R.mark_returned(store, rid, t(11, 27))
+    assert R.purge(store, t(12, 3)) == []
+    assert [r["id"] for r in R.purge(store, t(12, 4, 2026) + timedelta(hours=1))] == [rid] and not store["returns"]
+    store, _ = _store_with_request()
+    R.apply_return(store, refund(), "<ref>", t(12, 1))
+    assert R.purge(store, t(12, 7)) == [] and len(R.purge(store, t(12, 9))) == 1
+    store, _ = _store_with_request()
+    assert R.purge(store, t(12, 30)) == []                           # open returns stay
+
+
+def test_mail_images_from_a_multipart_email():
+    msg = EmailMessage()
+    msg["From"], msg["To"], msg["Subject"], msg["Message-ID"] = SENDER, "me@example.com", SUBJECT, "<m1@example.com>"
+    msg["Date"] = "Thu, 26 Nov 2026 12:00:00 +0000"
+    msg.set_content(BODY)
+    msg.add_alternative("<html><body><img src='https://m.media-amazon.com/images/G/01/logo.png'>"
+                        f'<IMG alt="qr" SRC="{QR.replace("&", "&amp;")}"><img data-src="https://example.com/x.png">'
+                        f'<img width=1 src="{PHOTO}"><img src="{PHOTO}"></body></html>', subtype="html")
+    mail = MB.parse(7, msg.as_bytes())
+    assert mail.images == ["https://m.media-amazon.com/images/G/01/logo.png", QR, PHOTO]
+    assert MB.parse(8, b"Subject: x\n\nplain only").images == []
+    assert MB.Mail(1, "k", "s", "f", None, "t").images == []

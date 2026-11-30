@@ -20,6 +20,22 @@ class RulesError(Exception):
     """A rules file is wrong. The message names the file, the section and the entry."""
 
 
+@dataclass
+class ReturnRules:
+    """Compiled `returns:` section: how return and refund emails look (Amazon UK by default)."""
+    senders: tuple[str, ...]
+    request_subject: list[re.Pattern]
+    refund_subject: list[re.Pattern]
+    deadline: list[re.Pattern]            # named groups day, month (a month name or its first letters)
+    location: list[re.Pattern]
+    order: list[re.Pattern]
+    refund_amount: list[re.Pattern]
+    qr_image: list[re.Pattern]            # matched against the email's image URLs
+    product_image: list[re.Pattern]
+    item_link: list[re.Pattern]           # group 1 = the item's product id (ASIN), matched against link URLs
+    return_code_link: list[re.Pattern]
+
+
 class Merchant(NamedTuple):
     name: str
     order_page: str | None
@@ -52,7 +68,10 @@ _STRUCTS: dict[str, dict[str, type | tuple]] = {
     "merchants": {"name": str, "order_page": str, "order_history_page": str, "fix_spelling": bool,
                   "name_starts_with": bool},
 }
-SECTIONS = set(_LISTS) | set(_STATUS_MAPS) | {_PROBLEMS} | set(_STRUCTS)
+_RETURNS = "returns"                                # field -> list (senders: plain strings, the others regexes)
+_RETURN_FIELDS = ("senders", "request_subject", "refund_subject", "deadline", "location", "order", "refund_amount",
+                  "qr_image", "product_image", "item_link", "return_code_link")
+SECTIONS = set(_LISTS) | set(_STATUS_MAPS) | {_PROBLEMS, _RETURNS} | set(_STRUCTS)
 _FLAGS = {"I": re.I, "M": re.M, "": 0}
 
 
@@ -88,6 +107,10 @@ def _check_section(name: str, value: Any, source: str, merged: bool) -> None:
         return
     if not isinstance(value, dict):
         raise RulesError(f"{_where(source, name)}: expected a mapping, got {type(value).__name__}")
+    if name == _RETURNS and merged:
+        for key in _RETURN_FIELDS:
+            if key not in value:
+                raise RulesError(f"{_where(source, name)}: missing field '{key}'")
     for key, item in value.items():
         if item is None and not merged:
             continue
@@ -97,6 +120,14 @@ def _check_section(name: str, value: Any, source: str, merged: bool) -> None:
             _check_list(item, "regexes", "I", source, name, key)
         elif name == _PROBLEMS:
             _check_list(item, "regexes", "I", source, name, key)
+        elif name == _RETURNS:
+            if key not in _RETURN_FIELDS:
+                raise RulesError(f"{_where(source, name, key)}: unknown field (known: {', '.join(_RETURN_FIELDS)})")
+            _check_list(item, "strings" if key == "senders" else "regexes", "I", source, name, key)
+            if key == "deadline":
+                for rx in item:
+                    if not {"day", "month"} <= set(re.compile(rx).groupindex):
+                        raise RulesError(f"{_where(source, name, key)}: regex {rx!r} needs the groups (?P<day>...) and (?P<month>...)")
         else:
             fields = _STRUCTS[name]
             if not isinstance(item, dict):
@@ -213,6 +244,7 @@ class Rules:
     ship_to: re.Pattern
     ship_to_address_book: list[re.Pattern]
     postcodes: list[re.Pattern]
+    returns: ReturnRules
     sources: list[str] = field(default_factory=list)                  # files this was loaded from
 
     def merchant_for_name(self, name: str | None, need: str = "order_page") -> Merchant | None:
@@ -288,7 +320,10 @@ def _compile(data: dict[str, Any], sources: list[str]) -> Rules:
         ship_to=re.compile(r"\b(?:" + _alt(data["ship_to_labels"]) + r")\s*:\s*(.{3,160}?)"
                            r"(?=\s+(?:" + stop + r")\b|\n\s*\n|$)", re.I | re.S),
         ship_to_address_book=[re.compile(p) for p in data["ship_to_address_book"]],
-        postcodes=[re.compile(p) for p in data["postcode"]], sources=sources)
+        postcodes=[re.compile(p) for p in data["postcode"]],
+        returns=ReturnRules(senders=tuple(str(x).lower() for x in data["returns"]["senders"]),
+                            **{k: [re.compile(p, re.I) for p in data["returns"][k]] for k in _RETURN_FIELDS[1:]}),
+        sources=sources)
 
 
 def load_rules(override_path: str | Path | None = None) -> Rules:

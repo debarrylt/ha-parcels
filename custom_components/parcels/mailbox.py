@@ -8,7 +8,9 @@ The functions take the IMAP config entry's `data` (see `imap_entry`); the folder
 from __future__ import annotations
 
 import asyncio
+import html as htmllib
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from email import message_from_bytes, policy
@@ -40,6 +42,20 @@ class Mail:
     sent_at: datetime | None
     text: str
     links: list[tuple[str, str]] = field(default_factory=list)
+    images: list[str] = field(default_factory=list)      # <img src> URLs of the HTML part, in order
+
+
+IMG_SRC = re.compile(r"<img\b[^>]*?(?<![\w-])src\s*=\s*(?:\"([^\"]+)\"|'([^']+)')", re.I | re.S)
+
+
+def find_images(html_body: str | None) -> list[str]:
+    """The src of every <img> in an HTML body, unescaped, in order (duplicates dropped)."""
+    out: list[str] = []
+    for a, b in IMG_SRC.findall(html_body or ""):
+        url = htmllib.unescape(a or b).strip()
+        if url and url not in out:
+            out.append(url)
+    return out[:100]
 
 
 def parse(uid: int, raw: bytes) -> Mail:
@@ -63,7 +79,7 @@ def parse(uid: int, raw: bytes) -> Mail:
             continue
     text = plain if len(plain.strip()) > 200 or not html else html_to_text(html)
     return Mail(uid=uid, key=(msg["message-id"] or f"uid-{uid}").strip(), subject=str(msg["subject"] or ""),
-                sender=str(msg["from"] or ""), sent_at=sent, text=text, links=find_links(html, plain))
+                sender=str(msg["from"] or ""), sent_at=sent, text=text, links=find_links(html, plain), images=find_images(html))
 
 
 class ImapUnavailable(MailboxError):
@@ -155,6 +171,26 @@ async def fetch_new(data: Mapping[str, Any], last_uid: int, limit: int = 50, sin
             else:
                 out.append(Mail(uid, f"uid-{uid}", "", "", None, ""))   # unreadable: skip but advance
         return out
+    finally:
+        await _logout(client)
+
+
+async def fetch_from(data: Mapping[str, Any], senders: list[str], since: date, limit: int = 200) -> list[Mail]:
+    """Mail from these senders since a date, oldest first (BODY.PEEK: nothing is marked as read)."""
+    client = await _connect(data)
+    try:
+        uids: set[int] = set()
+        for sender in senders:
+            crit = f'FROM "{sender}" SINCE {since.strftime("%d-%b-%Y")}'
+            res = await asyncio.wait_for(client.uid_search(crit, charset=None), TIMEOUT)
+            if res.result == "OK" and res.lines:
+                uids.update(int(x) for x in res.lines[0].split() if x.isdigit())
+        out = []
+        for uid in sorted(uids)[:limit]:
+            raw = await _fetch(client, uid)
+            if raw:
+                out.append(parse(uid, raw))
+        return sorted(out, key=lambda m: (m.sent_at or datetime.min.replace(tzinfo=timezone.utc), m.uid))
     finally:
         await _logout(client)
 
