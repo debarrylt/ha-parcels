@@ -1,0 +1,181 @@
+"""Returns inside Home Assistant: entities, button, to-do list, the service, and a return email in a scan (no network)."""
+import os
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.parcels import mailbox, returns
+from custom_components.parcels.const import DOMAIN
+
+from test_flow_and_setup import FETCH_NEW, add_imap
+
+FETCH_FROM = "custom_components.parcels.mailbox.fetch_from"
+MARK_SEEN = "custom_components.parcels.mailbox.mark_seen"
+PNG = b"\x89PNG\r\n\x1a\n" + b"fake-qr-picture"
+ORDER = "205-1234567-1234567"
+QR = ("https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/1234567890.png"
+      "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261125T220932Z&X-Amz-Expires=604800&X-Amz-Signature=abc")
+PHOTO = "https://m.media-amazon.com/images/I/41TESTphoto._AC_.jpg"
+CODE = "https://www.amazon.co.uk/spr/returns/prep?orderId=" + ORDER + "&ref_=x_return_code"
+
+
+async def _setup(hass):
+    add_imap(hass)
+    entry = MockConfigEntry(domain=DOMAIN, title="Parcels", version=1, data={}, options={})
+    entry.add_to_hass(hass)
+    with patch(FETCH_NEW, AsyncMock(return_value=[])), patch(FETCH_FROM, AsyncMock(return_value=[])):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    return entry, entry.runtime_data
+
+
+def _add_return(m, item, deadline, **kw):
+    r = returns.new_return(dt_util.now())
+    r.update(item=item, order=ORDER, asin="B0TEST0001", deadline=deadline, location="Post Office Testville, TE1 1ST",
+             refund="£12.99", product_image_url=PHOTO, return_code_url=CODE, **kw)
+    m.data.setdefault("returns", {})[r["id"]] = r
+    return r
+
+
+def _in(days):
+    return (dt_util.now().date() + timedelta(days=days)).isoformat()
+
+
+async def test_entities_button_service_and_todo(hass, hass_client):
+    entry, m = await _setup(hass)
+    events = []
+    hass.bus.async_listen("parcels_update", lambda e: events.append(e.data))
+    late = _add_return(m, "Green Gizmo", _in(30))
+    soon = _add_return(m, "Blue Widget", _in(5), qr_file="x")
+    soon["qr_file"] = f"{soon['id']}.png"
+    os.makedirs(hass.config.path(".storage", "parcels_returns"), exist_ok=True)
+    with open(hass.config.path(".storage", "parcels_returns", soon["qr_file"]), "wb") as f:
+        f.write(PNG)
+    m._changed()
+    await hass.async_block_till_done()
+
+    s = hass.states.get("sensor.parcels_returns")
+    assert s.state == "2" and s.attributes["urgent_count"] == 1
+    assert [r["item"] for r in s.attributes["returns"]] == ["Blue Widget", "Green Gizmo"]
+    s1, s2, s3 = (hass.states.get(f"sensor.parcels_return_slot_{n}") for n in (1, 2, 3))
+    assert s1.state == "Blue Widget" and s2.state == "Green Gizmo" and s3.state == "none"
+    a = s1.attributes
+    assert a["id"] == soon["id"] and a["urgent"] is True and a["days_left"] == 5 and a["has_qr"] is True
+    assert a["order"] == ORDER and a["refund"] == "£12.99" and a["return_code_url"] == CODE and a["status"] == "open"
+    assert s2.attributes["urgent"] is False and s2.attributes["has_qr"] is False
+
+    # the picture
+    img = hass.states.get("image.parcels_return_slot_1_qr")
+    assert img.state != "unavailable"
+    assert hass.states.get("image.parcels_return_slot_2_qr").state == "unavailable"      # no QR file
+    assert hass.states.get("image.parcels_return_slot_3_qr").state == "unavailable"      # empty slot
+    client = await hass_client()
+    resp = await client.get(img.attributes["entity_picture"])
+    assert resp.status == 200 and resp.content_type == "image/png" and await resp.read() == PNG
+
+    # the to-do list
+    items = hass.states.get("todo.parcels_returns")
+    assert items.state == "2"
+    got = await hass.services.async_call("todo", "get_items", {"entity_id": "todo.parcels_returns"}, blocking=True,
+                                         return_response=True)
+    first = got["todo.parcels_returns"]["items"][0]
+    assert first["summary"] == "Blue Widget" and first["due"] == _in(5)
+    assert first["description"] == f"Order {ORDER} · drop off at Post Office Testville, TE1 1ST · refund £12.99"
+
+    # ticking the to-do item = returned
+    await hass.services.async_call("todo", "update_item", {"entity_id": "todo.parcels_returns", "item": first["uid"],
+                                                            "status": "completed"}, blocking=True)
+    await hass.async_block_till_done()
+    assert soon["status"] == "returned" and hass.states.get("sensor.parcels_returns").state == "1"
+    assert hass.states.get("sensor.parcels_return_slot_1").state == "Green Gizmo"
+    assert [e["kind"] for e in events] == ["return_returned"] and events[0]["title"] == "Blue Widget"
+
+    # the button and the service
+    await hass.services.async_call("button", "press", {"entity_id": "button.parcels_return_slot_1_returned"}, blocking=True)
+    await hass.async_block_till_done()
+    assert late["status"] == "returned" and hass.states.get("sensor.parcels_return_slot_1").state == "none"
+    assert hass.states.get("button.parcels_return_slot_1_returned").state == "unavailable"
+    again = _add_return(m, "Red Gadget", _in(20))
+    await hass.services.async_call(DOMAIN, "returned", {"slot": 1}, blocking=True)
+    assert again["status"] == "returned"
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(DOMAIN, "returned", {"return_id": "nope"}, blocking=True)
+
+
+def _email(subject, text, images=(), links=(), key="<r1@example.com>", uid=1):
+    return mailbox.Mail(uid, key, subject, "Amazon.co.uk <return@amazon.co.uk>", datetime.now(timezone.utc), text,
+                        list(links), list(images))
+
+
+REQUEST_TEXT = (f"Your return request is confirmed.\nDrop off your return by {(dt_util.now() + timedelta(days=10)):%b} "
+                f"{(dt_util.now() + timedelta(days=10)).day}.\nLocation: Post Office Testville, TE1 1ST.\n"
+                f"Order #{ORDER}\nTotal estimated refund* £12.99\n")
+
+
+async def test_return_email_in_a_scan_creates_the_return_and_saves_the_qr(hass, aioclient_mock):
+    entry, m = await _setup(hass)
+    aioclient_mock.get(QR, content=PNG)
+    events = []
+    hass.bus.async_listen("parcels_update", lambda e: events.append(e.data))
+    mail = _email("Your return of Blue Widget...", REQUEST_TEXT, [QR, PHOTO],
+                  [("https://www.amazon.co.uk/gp/product/B0TEST0001?ref_=x", "Blue Widget"), (CODE, "Return code")])
+    with patch(FETCH_NEW, AsyncMock(return_value=[mail])), patch(MARK_SEEN, AsyncMock()):
+        await m.async_scan()
+        await m.async_scan()                  # the same mail again changes nothing
+    await hass.async_block_till_done()
+    [r] = m.data["returns"].values()
+    assert r["item"] == "Blue Widget" and r["order"] == ORDER and r["asin"] == "B0TEST0001" and r["refund"] == "£12.99"
+    assert r["qr_file"] == f"{r['id']}.png" and r["product_image_url"] == PHOTO and r["return_code_url"] == CODE
+    with open(hass.config.path(".storage", "parcels_returns", r["qr_file"]), "rb") as f:
+        assert f.read() == PNG
+    assert not m.data["parcels"] and m.data["emails"]["<r1@example.com>"]["stage"] == "return"
+    assert [e["kind"] for e in events] == ["return_new"] and events[0]["line"].startswith("Drop off by ")
+    assert aioclient_mock.call_count == 1
+    assert hass.states.get("sensor.parcels_return_slot_1").state == "Blue Widget"
+    assert hass.states.get("image.parcels_return_slot_1_qr").state != "unavailable"
+
+    # the refund email closes it; the QR file goes with the purge a week later
+    refund = _email("Your refund for Blue Widget.", f"We've issued your refund.\nOrder #{ORDER}\nTotal refund* £12.99\n",
+                    key="<r2@example.com>", uid=2)
+    with patch(FETCH_NEW, AsyncMock(return_value=[refund])), patch(MARK_SEEN, AsyncMock()):
+        await m.async_scan()
+    await hass.async_block_till_done()
+    assert r["status"] == "refunded" and [e["kind"] for e in events] == ["return_new", "return_refunded"]
+    assert hass.states.get("sensor.parcels_returns").state == "0"
+    r["refunded_at"] = (dt_util.now() - timedelta(days=8)).isoformat()
+    m._housekeeping()
+    await hass.async_block_till_done()
+    assert not m.data["returns"] and not os.path.exists(hass.config.path(".storage", "parcels_returns", f"{r['id']}.png"))
+
+
+async def test_failed_qr_download_keeps_the_return(hass, aioclient_mock, caplog):
+    entry, m = await _setup(hass)
+    aioclient_mock.get(QR, status=403)
+    mail = _email("Your return of Blue Widget...", REQUEST_TEXT, [QR], [(CODE, "Return code")])
+    with patch(FETCH_NEW, AsyncMock(return_value=[mail])), patch(MARK_SEEN, AsyncMock()):
+        await m.async_scan()
+    [r] = m.data["returns"].values()
+    assert r["qr_file"] is None and r["return_code_url"] == CODE
+    assert "X-Amz" not in caplog.text and "could not save the QR code" in caplog.text
+    assert hass.states.get("sensor.parcels_return_slot_1").attributes["has_qr"] is False
+
+
+async def test_first_run_reads_old_return_mail_once(hass):
+    add_imap(hass)
+    entry = MockConfigEntry(domain=DOMAIN, title="Parcels", version=1, data={}, options={})
+    entry.add_to_hass(hass)
+    old = _email("Your return of Blue Widget...", REQUEST_TEXT, [PHOTO], [(CODE, "Return code")])
+    fetch_from = AsyncMock(return_value=[old])
+    with patch(FETCH_NEW, AsyncMock(return_value=[])), patch(FETCH_FROM, fetch_from), patch(MARK_SEEN, AsyncMock()):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        m = entry.runtime_data
+        await m.async_scan()
+    assert fetch_from.await_count == 1 and fetch_from.await_args.args[1] == ["return@amazon.co.uk"]
+    [r] = m.data["returns"].values()
+    assert r["item"] == "Blue Widget" and r["qr_file"] is None
+    assert m.data["emails"]["<r1@example.com>"]["seen"] is True

@@ -5,6 +5,9 @@
 # only while a parcel occupies it. Tapping a parcel opens its detail view (subviews parcel-1..8 at the end of the file;
 # the navigation path assumes the dashboard URL /dashboard-parcels, change it to yours).
 # A parcel without a tracking number shows its order and Shop links and a box to type the number; both go once it has one.
+# Returns (sensor.parcels_return_slot_1..6, open returns by deadline) have their own sections below the parcels: a tile per
+# return (red when less than 14 days are left, its state is the item), a Returned button, and a detail view
+# (return-1..6) with the QR code picture. todo.parcels_returns lists them too (tick = returned).
 # The to-do list at the bottom holds every parcel: tick = received; add one by hand with "tracking: <number>" in the
 # description.
 title: Parcels
@@ -497,6 +500,308 @@ views:
       - type: grid
         cards:
           - type: heading
+            heading: Returns
+            icon: mdi:package-up
+          - type: markdown
+            text_only: true
+            content: >-
+              Open returns, soonest deadline first. Red = less than 14 days left. Tap one for its QR code.
+              Press Returned once you have dropped it off; the refund email closes it later.
+        visibility:
+          - condition: state
+            entity: sensor.parcels_returns
+            state_not: "0"
+      - type: grid
+        cards:
+          - type: conditional
+            conditions:
+              - condition: numeric_state
+                entity: sensor.parcels_return_slot_1
+                attribute: days_left
+                below: 14
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_1
+              name: Return 1
+              icon: mdi:package-up
+              color: red
+              state_content: [state, deadline, days_left]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-1}
+          - type: conditional
+            conditions:
+              - condition: not
+                conditions:
+                  - condition: numeric_state
+                    entity: sensor.parcels_return_slot_1
+                    attribute: days_left
+                    below: 14
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_1
+              name: Return 1
+              icon: mdi:package-up
+              state_content: [state, deadline, days_left]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-1}
+          - type: tile
+            entity: button.parcels_return_slot_1_returned
+            name: Returned
+            icon: mdi:package-up
+            color: green
+            hide_state: true
+            grid_options: {columns: 12}
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.parcels_return_slot_1_returned}
+        visibility:
+          - condition: state
+            entity: sensor.parcels_return_slot_1
+            state_not: none
+      - type: grid
+        cards:
+          - type: conditional
+            conditions:
+              - condition: numeric_state
+                entity: sensor.parcels_return_slot_2
+                attribute: days_left
+                below: 14
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_2
+              name: Return 2
+              icon: mdi:package-up
+              color: red
+              state_content: [state, deadline, days_left]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-2}
+          - type: conditional
+            conditions:
+              - condition: not
+                conditions:
+                  - condition: numeric_state
+                    entity: sensor.parcels_return_slot_2
+                    attribute: days_left
+                    below: 14
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_2
+              name: Return 2
+              icon: mdi:package-up
+              state_content: [state, deadline, days_left]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-2}
+          - type: tile
+            entity: button.parcels_return_slot_2_returned
+            name: Returned
+            icon: mdi:package-up
+            color: green
+            hide_state: true
+            grid_options: {columns: 12}
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.parcels_return_slot_2_returned}
+        visibility:
+          - condition: state
+            entity: sensor.parcels_return_slot_2
+            state_not: none
+      - type: grid
+        cards:
+          - type: conditional
+            conditions:
+              - condition: numeric_state
+                entity: sensor.parcels_return_slot_3
+                attribute: days_left
+                below: 14
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_3
+              name: Return 3
+              icon: mdi:package-up
+              color: red
+              state_content: [state, deadline, days_left]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-3}
+          - type: conditional
+            conditions:
+              - condition: not
+                conditions:
+                  - condition: numeric_state
+                    entity: sensor.parcels_return_slot_3
+                    attribute: days_left
+                    below: 14
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_3
+              name: Return 3
+              icon: mdi:package-up
+              state_content: [state, deadline, days_left]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-3}
+          - type: tile
+            entity: button.parcels_return_slot_3_returned
+            name: Returned
+            icon: mdi:package-up
+            color: green
+            hide_state: true
+            grid_options: {columns: 12}
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.parcels_return_slot_3_returned}
+        visibility:
+          - condition: state
+            entity: sensor.parcels_return_slot_3
+            state_not: none
+      - type: grid
+        cards:
+          - type: conditional
+            conditions:
+              - condition: numeric_state
+                entity: sensor.parcels_return_slot_4
+                attribute: days_left
+                below: 14
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_4
+              name: Return 4
+              icon: mdi:package-up
+              color: red
+              state_content: [state, deadline, days_left]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-4}
+          - type: conditional
+            conditions:
+              - condition: not
+                conditions:
+                  - condition: numeric_state
+                    entity: sensor.parcels_return_slot_4
+                    attribute: days_left
+                    below: 14
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_4
+              name: Return 4
+              icon: mdi:package-up
+              state_content: [state, deadline, days_left]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-4}
+          - type: tile
+            entity: button.parcels_return_slot_4_returned
+            name: Returned
+            icon: mdi:package-up
+            color: green
+            hide_state: true
+            grid_options: {columns: 12}
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.parcels_return_slot_4_returned}
+        visibility:
+          - condition: state
+            entity: sensor.parcels_return_slot_4
+            state_not: none
+      - type: grid
+        cards:
+          - type: conditional
+            conditions:
+              - condition: numeric_state
+                entity: sensor.parcels_return_slot_5
+                attribute: days_left
+                below: 14
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_5
+              name: Return 5
+              icon: mdi:package-up
+              color: red
+              state_content: [state, deadline, days_left]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-5}
+          - type: conditional
+            conditions:
+              - condition: not
+                conditions:
+                  - condition: numeric_state
+                    entity: sensor.parcels_return_slot_5
+                    attribute: days_left
+                    below: 14
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_5
+              name: Return 5
+              icon: mdi:package-up
+              state_content: [state, deadline, days_left]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-5}
+          - type: tile
+            entity: button.parcels_return_slot_5_returned
+            name: Returned
+            icon: mdi:package-up
+            color: green
+            hide_state: true
+            grid_options: {columns: 12}
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.parcels_return_slot_5_returned}
+        visibility:
+          - condition: state
+            entity: sensor.parcels_return_slot_5
+            state_not: none
+      - type: grid
+        cards:
+          - type: conditional
+            conditions:
+              - condition: numeric_state
+                entity: sensor.parcels_return_slot_6
+                attribute: days_left
+                below: 14
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_6
+              name: Return 6
+              icon: mdi:package-up
+              color: red
+              state_content: [state, deadline, days_left]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-6}
+          - type: conditional
+            conditions:
+              - condition: not
+                conditions:
+                  - condition: numeric_state
+                    entity: sensor.parcels_return_slot_6
+                    attribute: days_left
+                    below: 14
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_6
+              name: Return 6
+              icon: mdi:package-up
+              state_content: [state, deadline, days_left]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-6}
+          - type: tile
+            entity: button.parcels_return_slot_6_returned
+            name: Returned
+            icon: mdi:package-up
+            color: green
+            hide_state: true
+            grid_options: {columns: 12}
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.parcels_return_slot_6_returned}
+        visibility:
+          - condition: state
+            entity: sensor.parcels_return_slot_6
+            state_not: none
+      - type: grid
+        cards:
+          - type: heading
             heading: All parcels
           - type: todo-list
             entity: todo.parcels
@@ -812,3 +1117,243 @@ views:
               {% for e in a.get('emails', []) %}
               - {{ (e.date or '')[:10] }} {{ e.subject }}{% if e.note %}: {{ e.note }}{% endif %}
               {% endfor %}
+  - title: Return 1
+    path: return-1
+    subview: true
+    type: sections
+    sections:
+      - type: grid
+        cards:
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: image.parcels_return_slot_1_qr
+                state_not: unavailable
+            card:
+              type: picture-entity
+              entity: image.parcels_return_slot_1_qr
+              show_name: false
+              show_state: false
+              fit_mode: contain
+              tap_action: {action: none}
+          - type: markdown
+            content: >-
+              **{{ states('sensor.parcels_return_slot_1') }}**<br><br>
+              {% set a = (states.sensor.parcels_return_slot_1.attributes if states.sensor.parcels_return_slot_1 else {}) %}
+              **Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>
+              **Where:** {{ a.get('location') or 'unknown' }}<br>
+              **Order:** {{ a.get('order') or '-' }}<br>
+              **Refund:** {{ a.get('refund') or '-' }}<br>
+              {% if not a.get('has_qr') and a.get('return_code_url') %}No QR picture was saved. [Show the return code]({{ a.get('return_code_url') }})<br>{% endif %}
+              {% if a.get('has_qr') and a.get('return_code_url') %}[Return code page]({{ a.get('return_code_url') }})<br>{% endif %}
+              {% if a.get('product_image_url') %}![]({{ a.get('product_image_url') }}){% endif %}
+          - type: tile
+            entity: button.parcels_return_slot_1_returned
+            name: Returned
+            icon: mdi:package-up
+            color: green
+            hide_state: true
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.parcels_return_slot_1_returned}
+  - title: Return 2
+    path: return-2
+    subview: true
+    type: sections
+    sections:
+      - type: grid
+        cards:
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: image.parcels_return_slot_2_qr
+                state_not: unavailable
+            card:
+              type: picture-entity
+              entity: image.parcels_return_slot_2_qr
+              show_name: false
+              show_state: false
+              fit_mode: contain
+              tap_action: {action: none}
+          - type: markdown
+            content: >-
+              **{{ states('sensor.parcels_return_slot_2') }}**<br><br>
+              {% set a = (states.sensor.parcels_return_slot_2.attributes if states.sensor.parcels_return_slot_2 else {}) %}
+              **Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>
+              **Where:** {{ a.get('location') or 'unknown' }}<br>
+              **Order:** {{ a.get('order') or '-' }}<br>
+              **Refund:** {{ a.get('refund') or '-' }}<br>
+              {% if not a.get('has_qr') and a.get('return_code_url') %}No QR picture was saved. [Show the return code]({{ a.get('return_code_url') }})<br>{% endif %}
+              {% if a.get('has_qr') and a.get('return_code_url') %}[Return code page]({{ a.get('return_code_url') }})<br>{% endif %}
+              {% if a.get('product_image_url') %}![]({{ a.get('product_image_url') }}){% endif %}
+          - type: tile
+            entity: button.parcels_return_slot_2_returned
+            name: Returned
+            icon: mdi:package-up
+            color: green
+            hide_state: true
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.parcels_return_slot_2_returned}
+  - title: Return 3
+    path: return-3
+    subview: true
+    type: sections
+    sections:
+      - type: grid
+        cards:
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: image.parcels_return_slot_3_qr
+                state_not: unavailable
+            card:
+              type: picture-entity
+              entity: image.parcels_return_slot_3_qr
+              show_name: false
+              show_state: false
+              fit_mode: contain
+              tap_action: {action: none}
+          - type: markdown
+            content: >-
+              **{{ states('sensor.parcels_return_slot_3') }}**<br><br>
+              {% set a = (states.sensor.parcels_return_slot_3.attributes if states.sensor.parcels_return_slot_3 else {}) %}
+              **Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>
+              **Where:** {{ a.get('location') or 'unknown' }}<br>
+              **Order:** {{ a.get('order') or '-' }}<br>
+              **Refund:** {{ a.get('refund') or '-' }}<br>
+              {% if not a.get('has_qr') and a.get('return_code_url') %}No QR picture was saved. [Show the return code]({{ a.get('return_code_url') }})<br>{% endif %}
+              {% if a.get('has_qr') and a.get('return_code_url') %}[Return code page]({{ a.get('return_code_url') }})<br>{% endif %}
+              {% if a.get('product_image_url') %}![]({{ a.get('product_image_url') }}){% endif %}
+          - type: tile
+            entity: button.parcels_return_slot_3_returned
+            name: Returned
+            icon: mdi:package-up
+            color: green
+            hide_state: true
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.parcels_return_slot_3_returned}
+  - title: Return 4
+    path: return-4
+    subview: true
+    type: sections
+    sections:
+      - type: grid
+        cards:
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: image.parcels_return_slot_4_qr
+                state_not: unavailable
+            card:
+              type: picture-entity
+              entity: image.parcels_return_slot_4_qr
+              show_name: false
+              show_state: false
+              fit_mode: contain
+              tap_action: {action: none}
+          - type: markdown
+            content: >-
+              **{{ states('sensor.parcels_return_slot_4') }}**<br><br>
+              {% set a = (states.sensor.parcels_return_slot_4.attributes if states.sensor.parcels_return_slot_4 else {}) %}
+              **Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>
+              **Where:** {{ a.get('location') or 'unknown' }}<br>
+              **Order:** {{ a.get('order') or '-' }}<br>
+              **Refund:** {{ a.get('refund') or '-' }}<br>
+              {% if not a.get('has_qr') and a.get('return_code_url') %}No QR picture was saved. [Show the return code]({{ a.get('return_code_url') }})<br>{% endif %}
+              {% if a.get('has_qr') and a.get('return_code_url') %}[Return code page]({{ a.get('return_code_url') }})<br>{% endif %}
+              {% if a.get('product_image_url') %}![]({{ a.get('product_image_url') }}){% endif %}
+          - type: tile
+            entity: button.parcels_return_slot_4_returned
+            name: Returned
+            icon: mdi:package-up
+            color: green
+            hide_state: true
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.parcels_return_slot_4_returned}
+  - title: Return 5
+    path: return-5
+    subview: true
+    type: sections
+    sections:
+      - type: grid
+        cards:
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: image.parcels_return_slot_5_qr
+                state_not: unavailable
+            card:
+              type: picture-entity
+              entity: image.parcels_return_slot_5_qr
+              show_name: false
+              show_state: false
+              fit_mode: contain
+              tap_action: {action: none}
+          - type: markdown
+            content: >-
+              **{{ states('sensor.parcels_return_slot_5') }}**<br><br>
+              {% set a = (states.sensor.parcels_return_slot_5.attributes if states.sensor.parcels_return_slot_5 else {}) %}
+              **Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>
+              **Where:** {{ a.get('location') or 'unknown' }}<br>
+              **Order:** {{ a.get('order') or '-' }}<br>
+              **Refund:** {{ a.get('refund') or '-' }}<br>
+              {% if not a.get('has_qr') and a.get('return_code_url') %}No QR picture was saved. [Show the return code]({{ a.get('return_code_url') }})<br>{% endif %}
+              {% if a.get('has_qr') and a.get('return_code_url') %}[Return code page]({{ a.get('return_code_url') }})<br>{% endif %}
+              {% if a.get('product_image_url') %}![]({{ a.get('product_image_url') }}){% endif %}
+          - type: tile
+            entity: button.parcels_return_slot_5_returned
+            name: Returned
+            icon: mdi:package-up
+            color: green
+            hide_state: true
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.parcels_return_slot_5_returned}
+  - title: Return 6
+    path: return-6
+    subview: true
+    type: sections
+    sections:
+      - type: grid
+        cards:
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: image.parcels_return_slot_6_qr
+                state_not: unavailable
+            card:
+              type: picture-entity
+              entity: image.parcels_return_slot_6_qr
+              show_name: false
+              show_state: false
+              fit_mode: contain
+              tap_action: {action: none}
+          - type: markdown
+            content: >-
+              **{{ states('sensor.parcels_return_slot_6') }}**<br><br>
+              {% set a = (states.sensor.parcels_return_slot_6.attributes if states.sensor.parcels_return_slot_6 else {}) %}
+              **Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>
+              **Where:** {{ a.get('location') or 'unknown' }}<br>
+              **Order:** {{ a.get('order') or '-' }}<br>
+              **Refund:** {{ a.get('refund') or '-' }}<br>
+              {% if not a.get('has_qr') and a.get('return_code_url') %}No QR picture was saved. [Show the return code]({{ a.get('return_code_url') }})<br>{% endif %}
+              {% if a.get('has_qr') and a.get('return_code_url') %}[Return code page]({{ a.get('return_code_url') }})<br>{% endif %}
+              {% if a.get('product_image_url') %}![]({{ a.get('product_image_url') }}){% endif %}
+          - type: tile
+            entity: button.parcels_return_slot_6_returned
+            name: Returned
+            icon: mdi:package-up
+            color: green
+            hide_state: true
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.parcels_return_slot_6_returned}

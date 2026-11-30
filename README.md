@@ -11,6 +11,7 @@ Ship24. You confirm reception with one tap, and Home Assistant fires events you 
 - Status, ETA and delivery window, live carrier events and location (with 17TRACK), tracking and order links.
 - Flags parcels that need attention: failed delivery, delay, no movement, late, or flagged by you.
 - A to-do list (`todo.parcels`), fixed slot sensors for dashboards, buttons, services and `parcels_update` events.
+- Returns: Amazon UK return requests and refunds become a list with deadlines and the QR code picture (see [Returns](#returns)).
 - Optional delivery-address check, so a parcel for someone else's address is not counted as arriving today.
 - Works without any AI and without 17TRACK; both only add detail.
 
@@ -221,6 +222,11 @@ One service device, "Parcels":
 | `text.parcels_slot_N_tracking` | Type the tracking number of the parcel in slot N. Available only while it has none. |
 | `binary_sensor.parcels_ai_online` | The configured AI answers (AI Task entity available, or Ollama reachable with the model). Always off in rules-only mode. Attribute `pending_emails`. |
 | `button.parcels_slot_N_received` / `_follow_up` | Act on whichever parcel is currently in slot N (available while the slot is filled). |
+| `sensor.parcels_returns` | Number of open [returns](#returns). Attributes: `returns` (list of `id`, `item`, `deadline`, `days_left`, `urgent`) and `urgent_count`. |
+| `sensor.parcels_return_slot_1` ... `_6` | One open return each, soonest deadline first. State is the item or `none`. Attributes: `id`, `item`, `merchant`, `order`, `deadline`, `days_left`, `urgent`, `location`, `refund`, `product_image_url`, `return_code_url`, `has_qr`, `status`. |
+| `button.parcels_return_slot_N_returned` | Mark the return in slot N as dropped off. |
+| `image.parcels_return_slot_N_qr` | The QR code picture of the return in slot N (unavailable when the slot is empty or no picture was saved). |
+| `todo.parcels_returns` | Open returns with their deadline as due date. Ticking an item = returned. |
 
 Entity IDs follow the names above for a default setup.
 
@@ -230,6 +236,7 @@ Entity IDs follow the names above for a default setup.
 |---|---|---|
 | `parcels.received` | `parcel_id` or `slot`, `received` (default true) | Confirm reception (false = undo). Archives the parcel in 17TRACK. |
 | `parcels.follow_up` | `parcel_id` or `slot`, `flag`, `reason` | Flag or unflag; omit `flag` to toggle. |
+| `parcels.returned` | `return_id` or `slot` | Mark a return as dropped off (the refund email closes it later). |
 | `parcels.merge` | `parcel_id`, `into` | Merge a duplicate into another parcel. |
 | `parcels.remove` | `parcel_id` or `slot` | Delete a parcel (wrong match, spam). |
 | `parcels.add_tracking` | `parcel_id` or `slot`, `tracking` | Add a number to a parcel that has none. |
@@ -242,6 +249,9 @@ Entity IDs follow the names above for a default setup.
 
 Parcels fires `parcels_update` on the event bus with `kind`, `parcel_id`, `title`, `line`, `status`, `flag_reason`,
 `url` and `elsewhere`. Kinds: `new`, `out_for_delivery`, `pickup`, `delivered`, `problem`, `follow_up`.
+
+Returns fire the same event with kinds `return_new` (`title` = the item, `line` = "Drop off by <date>"), `return_returned` and
+`return_refunded`. They carry `return_id`, `title`, `line`, `order`, `deadline`, `refund` and `status` instead of the parcel fields.
 
 ```yaml
 automation:
@@ -270,6 +280,48 @@ automation:
           data:
             url: "{{ trigger.event.data.url or '/' }}"
 ```
+
+## Returns
+
+Parcels also follows what you send back. Out of the box it reads Amazon UK's return emails (sender `return@amazon.co.uk`):
+
+- A **return request** email ("Your return of ...") creates a return with the item, order number, drop-off deadline and
+  location, the refund amount, and the QR code picture.
+- The QR code link in that email expires after a week, so Parcels downloads the picture the moment the email is read and keeps it
+  in `.storage/parcels_returns/` in your Home Assistant configuration folder. It is private: it is not under `www/`, and only
+  `image.parcels_return_slot_N_qr` serves it (to logged-in users). It is deleted with the return. If the download fails, the
+  return keeps its "return code" link (`return_code_url`) as the fallback.
+- Open returns fill `sensor.parcels_return_slot_1` ... `_6`, soonest deadline first. A return is **urgent** while it is open and
+  less than 14 days remain (`urgent`, `days_left`, and `urgent_count` on `sensor.parcels_returns`).
+- Press `button.parcels_return_slot_N_returned` (or call `parcels.returned`, or tick the item in `todo.parcels_returns`) once you
+  have dropped it off. It then leaves the slots.
+- The **refund** email ("Your refund for ...") closes the return automatically (matched by order number and item, or by order
+  number alone when only one return has it). A refund for something that has no return request (for instance a parcel the carrier
+  sent back) is ignored.
+- Returned and refunded returns disappear after 7 days.
+- The first time Parcels runs with this feature it reads the last 90 days of mail from the return senders, so existing returns
+  appear (their QR links have expired by then; the return code link works). Nothing is marked as read.
+
+The example dashboard has a Returns section with a tile per slot (red when urgent), a Returned button, and a page per return that
+shows the QR code.
+
+### Other countries and shops
+
+Everything the parser recognises is in the `returns:` section of `rules.yaml`: the sender addresses, the subjects of the request
+and refund emails, the deadline, location, order number and refund amount patterns, and the patterns that pick the QR code picture,
+the product picture and the product and return code links out of the email. As for the other sections, put your additions in
+`parcels_rules.yaml` (lists are appended to the defaults) and run `parcels.reload_rules`:
+
+```yaml
+returns:
+  senders: [retours@example.fr]
+  request_subject: ['^Votre retour de\s+(.+)']
+  refund_subject: ['^Votre remboursement']
+  deadline: ['À déposer avant le\s+(?P<day>\d{1,2})\s+(?P<month>[A-Za-zéû]+)']
+  order: ['Commande\s*n°\s*(\d{3}-\d{7}-\d{7})']
+```
+
+The deadline patterns need the named groups `day` and `month`; the month names come from the `months` section.
 
 ## Example dashboard
 
@@ -347,6 +399,8 @@ actions:
 - Use a dedicated mailbox that receives only shipping mail (a forwarding filter in your main account works) with its own
   app password, so Parcels never has access to your main mailbox.
 - Credentials live in Home Assistant's config entry storage; keep your Home Assistant backups safe.
+- Return QR codes are downloaded from the (expiring) link in the email and stored as files in `.storage/parcels_returns/`
+  (so in backups, never under `www/`); the return slot sensors keep their picture and link attributes out of the recorder.
 - The slot sensors' `emails` attribute (subjects and notes) is excluded from the recorder history.
 
 ## Troubleshooting

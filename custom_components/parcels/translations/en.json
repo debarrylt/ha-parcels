@@ -361,6 +361,20 @@
           "description": "The number from the shop or the Shop app."
         }
       }
+    },
+    "returned": {
+      "name": "Returned",
+      "description": "Mark a return as dropped off (the refund email closes it later).",
+      "fields": {
+        "return_id": {
+          "name": "Return ID",
+          "description": "Return id (attribute id of sensor.parcels_return_slot_N)."
+        },
+        "slot": {
+          "name": "Slot",
+          "description": "Row number among the open returns instead of an id."
+        }
+      }
     }
   },
   "issues": {

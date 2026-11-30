@@ -1,4 +1,5 @@
-"""todo.parcels: parcels in flight plus those received in the last 7 days. Ticking one off = received."""
+"""todo.parcels: parcels in flight plus those received in the last 7 days. Ticking one off = received.
+todo.parcels_returns: open returns; ticking one off = returned."""
 from __future__ import annotations
 
 from homeassistant.components.todo import TodoItem, TodoItemStatus, TodoListEntity, TodoListEntityFeature
@@ -10,7 +11,7 @@ from .entity import ParcelsEntity
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
-    add([ParcelsTodo(entry.runtime_data)])
+    add([ParcelsTodo(entry.runtime_data), ReturnsTodo(entry.runtime_data)])
 
 
 class ParcelsTodo(ParcelsEntity, TodoListEntity):
@@ -53,6 +54,30 @@ class ParcelsTodo(ParcelsEntity, TodoListEntity):
     async def async_delete_todo_items(self, uids: list[str]) -> None:
         for uid in uids:
             await self.manager.async_remove(self.manager.resolve(uid))
+
+
+class ReturnsTodo(ParcelsEntity, TodoListEntity):
+    _attr_name = "Returns"
+    _attr_icon = "mdi:package-up"
+    _attr_supported_features = TodoListEntityFeature.UPDATE_TODO_ITEM
+
+    def __init__(self, manager) -> None:
+        super().__init__(manager, "returns_todo")
+
+    @property
+    def todo_items(self) -> list[TodoItem]:
+        items = []
+        for r in self.manager.return_rows():
+            desc = " · ".join(x for x in (f"Order {r['order']}" if r["order"] else None,
+                                          f"drop off at {r['location']}" if r["location"] else None,
+                                          f"refund {r['refund']}" if r["refund"] else None) if x)
+            items.append(TodoItem(uid=r["id"], summary=r["item"] or "Return", description=desc or None,
+                                  status=TodoItemStatus.NEEDS_ACTION, due=_date(r["deadline"])))
+        return items
+
+    async def async_update_todo_item(self, item: TodoItem) -> None:
+        if item.status == TodoItemStatus.COMPLETED:
+            self.manager.async_returned(self.manager.resolve_return(item.uid))
 
 
 def _description(v: dict) -> str:

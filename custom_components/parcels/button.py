@@ -6,13 +6,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import SLOTS
+from .const import RETURN_SLOTS, SLOTS
 from .entity import ParcelsEntity
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
     m = entry.runtime_data
-    add([b for n in range(1, SLOTS + 1) for b in (Received(m, n), FollowUp(m, n))])
+    add([b for n in range(1, SLOTS + 1) for b in (Received(m, n), FollowUp(m, n))]
+        + [ReturnReturned(m, n) for n in range(1, RETURN_SLOTS + 1)])
 
 
 class _SlotButton(ParcelsEntity, ButtonEntity):
@@ -44,3 +45,20 @@ class FollowUp(_SlotButton):
 
     async def async_press(self) -> None:
         self.manager.follow_up(self.manager.resolve(slot=self.n))
+
+
+class ReturnReturned(ParcelsEntity, ButtonEntity):
+    """button.parcels_return_slot_N_returned: the return in slot N has been dropped off."""
+    _attr_icon = "mdi:package-up"
+
+    def __init__(self, manager, n: int) -> None:
+        super().__init__(manager, f"return_slot_{n}_returned")
+        self.n = n
+        self._attr_name = f"Return slot {n} returned"
+
+    @property
+    def available(self) -> bool:
+        return len(self.manager.return_rows()) >= self.n
+
+    async def async_press(self) -> None:
+        self.manager.async_returned(self.manager.resolve_return(slot=self.n))

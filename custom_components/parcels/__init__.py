@@ -32,7 +32,8 @@ _LOGGER = logging.getLogger(__name__)
 RULES_FILE = "parcels_rules.yaml"      # the user's additions to rules.yaml, in the Home Assistant config folder
 RULES_ISSUE = "rules_invalid"
 
-PLATFORMS = [Platform.TODO, Platform.SENSOR, Platform.BUTTON, Platform.BINARY_SENSOR, Platform.TEXT]
+PLATFORMS = [Platform.TODO, Platform.SENSOR, Platform.BUTTON, Platform.BINARY_SENSOR, Platform.TEXT, Platform.IMAGE]
+RETURN_TARGET = {vol.Exclusive("return_id", "target"): cv.string, vol.Exclusive("slot", "target"): vol.All(int, vol.Range(1, 99))}
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 TARGET = {vol.Exclusive("parcel_id", "target"): cv.string, vol.Exclusive("slot", "target"): vol.All(int, vol.Range(1, 99))}
 
@@ -95,6 +96,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         m = _manager(hass)
         m.follow_up(m.resolve(call.data.get("parcel_id"), call.data.get("slot")), call.data.get("flag"), call.data.get("reason"))
 
+    async def returned(call: ServiceCall) -> None:
+        m = _manager(hass)
+        m.async_returned(m.resolve_return(call.data.get("return_id"), call.data.get("slot")))
+
     async def merge(call: ServiceCall) -> None:
         m = _manager(hass)
         m.merge(m.resolve(call.data["parcel_id"]), m.resolve(call.data["into"]))
@@ -132,6 +137,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.services.async_register(DOMAIN, "follow_up", follow_up,
                                  vol.Schema({**TARGET, vol.Optional("flag"): cv.boolean,
                                              vol.Optional("reason"): cv.string}))
+    hass.services.async_register(DOMAIN, "returned", returned, vol.Schema(RETURN_TARGET))
     hass.services.async_register(DOMAIN, "merge", merge,
                                  vol.Schema({vol.Required("parcel_id"): cv.string, vol.Required("into"): cv.string}))
     hass.services.async_register(DOMAIN, "remove", remove, vol.Schema(TARGET))

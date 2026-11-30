@@ -8,13 +8,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import SLOTS
+from .const import RETURN_SLOTS, SLOTS
 from .entity import ParcelsEntity
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
     m = entry.runtime_data
-    add([InFlight(m)] + [Slot(m, n) for n in range(1, SLOTS + 1)])
+    add([InFlight(m)] + [Slot(m, n) for n in range(1, SLOTS + 1)]
+        + [Returns(m)] + [ReturnSlot(m, n) for n in range(1, RETURN_SLOTS + 1)])
 
 
 class InFlight(ParcelsEntity, SensorEntity):
@@ -62,6 +63,51 @@ class Slot(ParcelsEntity, SensorEntity):
         if row["delivered"]:
             return "mdi:package-variant-closed-check"
         return "mdi:satellite-variant" if row["live"] else "mdi:email-outline"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self._row() or {}
+
+
+class Returns(ParcelsEntity, SensorEntity):
+    """sensor.parcels_returns: how many returns are waiting to be dropped off."""
+    _attr_name = "Returns"
+    _attr_icon = "mdi:package-up"
+    _attr_native_unit_of_measurement = "returns"
+    _unrecorded_attributes = frozenset({"returns"})
+
+    def __init__(self, manager) -> None:
+        super().__init__(manager, "returns")
+
+    @property
+    def native_value(self) -> int:
+        return len(self.manager.return_rows())
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        rows = self.manager.return_rows()
+        return {"returns": [{k: r[k] for k in ("id", "item", "deadline", "days_left", "urgent")} for r in rows],
+                "urgent_count": sum(1 for r in rows if r["urgent"])}
+
+
+class ReturnSlot(ParcelsEntity, SensorEntity):
+    """sensor.parcels_return_slot_N: the open return with the N-th soonest deadline, "none" when empty."""
+    _attr_icon = "mdi:package-up"
+    _unrecorded_attributes = frozenset({"product_image_url", "return_code_url"})
+
+    def __init__(self, manager, n: int) -> None:
+        super().__init__(manager, f"return_slot_{n}")
+        self.n = n
+        self._attr_name = f"Return slot {n}"
+
+    def _row(self) -> dict | None:
+        rows = self.manager.return_rows()
+        return rows[self.n - 1] if len(rows) >= self.n else None
+
+    @property
+    def native_value(self) -> str:
+        row = self._row()
+        return (row["item"] or "Return")[:250] if row else "none"
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

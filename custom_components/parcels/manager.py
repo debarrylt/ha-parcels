@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 from types import SimpleNamespace
 import json
 import logging
@@ -28,11 +29,12 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import llm, mailbox, model, shop
+from . import llm, mailbox, model, returns, shop
 from .const import (AI_NONE, AI_OLLAMA, AI_TASK, CONF_AI_ENTITY, CONF_AI_MODE, CONF_OLLAMA_KEY, CONF_OLLAMA_MODEL,
                     CONF_OLLAMA_URL, CONF_SHIP24_KEY, CONF_SHOP_CHECK, CONF_SHOP_EVERY, CONF_SHOP_START,
                     CONF_SHOP_STOP, CONF_T17_PASSWORD, CONF_T17_USERNAME, DEFAULT_OLLAMA_MODEL,
                     uses_own_credentials, LAST_MILE_EVERY, SHIP24_URL, AI_CHECK_INTERVAL, CARRIER_FIX_AFTER, EMAIL_RECORD_DAYS, EVENT, FIRST_RUN_DAYS, HOUSEKEEPING_INTERVAL,
+                    RETURN_QR_DIR, RETURN_QR_TIMEOUT, RETURNS_BACKFILL_DAYS,
                     SCAN_INTERVAL, SHOP_CHECK_INTERVAL, SHOP_DEFAULTS, SIGNAL_UPDATE, SLOTS, STORE_KEY, STORE_VERSION, TRACK_INTERVAL)
 from .parser import (Extraction, extract, is_home, normalise_tracking, rules,
                      pick_links, shop_links, valid_tracking)
@@ -229,6 +231,7 @@ class ParcelsManager:
                 self.data["last_uid"] = max(int(self.data.get("last_uid", 0)), mail.uid)
             self.last_scan, self.last_error = dt_util.now(), None
             self._housekeeping()
+            await self._backfill_returns(entry)
             await self._backfill_links(entry)
             await self._backfill_shop_links(entry)
             await self._backfill_ship_to(entry)
@@ -242,6 +245,27 @@ class ParcelsManager:
         self._changed()
         if mails:
             await self.async_track()
+
+    async def _backfill_returns(self, entry: ConfigEntry) -> None:
+        """First run with returns: read the last RETURNS_BACKFILL_DAYS of mail from the return senders (BODY.PEEK, so
+        nothing is marked read) so existing returns appear. Old QR links have expired: the return code link remains."""
+        if "returns" in self.data:
+            return
+        senders = list(rules().returns.senders)
+        try:
+            mails = await mailbox.fetch_from(entry.data, senders, (dt_util.now() - timedelta(days=RETURNS_BACKFILL_DAYS)).date())
+        except Exception as err:  # noqa: BLE001 - retried by the next scan
+            _LOGGER.warning("Parcels: could not read old return emails: %r", err)
+            return
+        self.data["returns"] = {}
+        for mail in mails:
+            try:
+                await self._process(mail)
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Parcels: could not process return email uid %s", mail.uid)
+            rec = self.data["emails"].get(mail.key)
+            if rec and rec.get("stage") == "return":
+                rec["seen"] = True           # old mail: leave it unread as it is
 
     async def _backfill_links(self, entry: ConfigEntry) -> None:
         """Look once through the emails of parcels recorded before their links were kept. A failure retries next scan."""
@@ -531,9 +555,13 @@ class ParcelsManager:
         rec = self.data["emails"].get(mail.key)
         if rec and rec.get("stage") == "llm" and not force_llm:
             return
-        if rec and rec.get("stage") == "regex" and not force_llm and not rec.get("pending"):
+        if rec and rec.get("stage") in ("regex", "return") and not force_llm and not rec.get("pending"):
             return
         now = dt_util.now()
+        ret = returns.parse_return(mail.subject, mail.sender, mail.text, mail.links, mail.images, mail.sent_at or now, rules())
+        if ret:
+            await self._process_return(mail, ret, rec, now)
+            return
         ex = extract(mail.subject, mail.sender, mail.text, mail.sent_at or now, mail.links)
         hinted = ex.is_shipping or bool(rules().shipping_hint.search(ex.subject))
         rec = rec or {"uid": mail.uid, "date": model._iso(ex.sent_at or now), "stage": None, "parcel": None}
@@ -563,6 +591,51 @@ class ParcelsManager:
             self._set_ship_to(parcel, ex.ship_to)
             parcel["ship_to_checked"] = True
         self._fire(events)
+
+    async def _process_return(self, mail: mailbox.Mail, ret: dict, rec: dict | None, now: datetime) -> None:
+        """A return request or refund email: update the returns and skip the shipping pipeline."""
+        self.data["emails"][mail.key] = (rec or {"uid": mail.uid, "date": model._iso(mail.sent_at or now)}) | {
+            "stage": "return", "parcel": None, "pending": False}
+        events = returns.apply_return(self.data, ret, mail.key, now)
+        r = returns.find_by_email(self.data, mail.key)
+        if ret["kind"] == "request" and r and ret.get("qr_url") and not r.get("qr_file"):
+            await self._download_qr(r, ret["qr_url"])
+        self._fire_returns(events)
+
+    def _qr_path(self, rid: str) -> str:
+        return self.hass.config.path(".storage", RETURN_QR_DIR, f"{rid}.png")
+
+    async def _download_qr(self, r: dict, url: str) -> None:
+        """Save the QR picture now: its link expires after a week. Failure leaves qr_file empty (the return code link is
+        the fallback). The file sits under .storage, never under www/."""
+        shown = url.split("?", 1)[0]
+        try:
+            async with asyncio.timeout(RETURN_QR_TIMEOUT):
+                resp = await async_get_clientsession(self.hass).get(url)
+                if resp.status != 200:
+                    raise ValueError(f"HTTP {resp.status}")
+                body = await resp.read()
+            if not body.startswith(b"\x89PNG") or len(body) > 2_000_000:
+                raise ValueError("not a PNG picture")
+            await self.hass.async_add_executor_job(self._write_file, self._qr_path(r["id"]), body)
+        except Exception as err:  # noqa: BLE001 - network, timeout, expired link, disk
+            _LOGGER.warning("Parcels: could not save the QR code of return %s from %s: %s", r["id"], shown, err)
+            return
+        r["qr_file"] = f"{r['id']}.png"
+
+    @staticmethod
+    def _write_file(path: str, body: bytes) -> None:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(body)
+
+    @staticmethod
+    def _delete_files(paths: list[str]) -> None:
+        for path in paths:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
     def _refresh_pending_flags(self) -> None:
         pending = {e.get("parcel") for e in self.data["emails"].values() if e.get("pending")}
@@ -780,6 +853,9 @@ class ParcelsManager:
         for src, dst in model.merge_order_twins(self.data, now):
             _LOGGER.info("Parcels: %s joined %s (same order)", src, dst)
         model.purge(self.data, now)
+        gone = [self._qr_path(r["id"]) for r in returns.purge(self.data, now) if r.get("qr_file")]
+        if gone:
+            self.hass.async_add_executor_job(self._delete_files, gone)
         cutoff = now - timedelta(days=EMAIL_RECORD_DAYS)
         for k in [k for k, e in self.data["emails"].items() if (model._dt(e.get("date")) or now) < cutoff]:
             del self.data["emails"][k]
@@ -819,6 +895,49 @@ class ParcelsManager:
 
     def delivered(self, since) -> list[dict]:
         return model.delivered_since(self.data, since)
+
+    # ---------------------------------------------------------------- returns
+    def return_rows(self) -> list[dict]:
+        """Open returns (soonest deadline first) as dashboard rows; the first RETURN_SLOTS fill the slots."""
+        today = dt_util.now().date()
+        return [returns.view(r, today) for r in returns.open_returns(self.data, today)]
+
+    def resolve_return(self, return_id: str | None = None, slot: int | None = None) -> dict:
+        rets = returns.returns_of(self.data)
+        if return_id and return_id in rets:
+            return rets[return_id]
+        if slot:
+            rows = self.return_rows()
+            if 1 <= slot <= len(rows):
+                return rets[rows[slot - 1]["id"]]
+        raise HomeAssistantError(f"No return {return_id or f'in slot {slot}'}")
+
+    def async_returned(self, r: dict) -> None:
+        self._fire_returns(returns.mark_returned(self.data, r["id"], dt_util.now()))
+        self._changed()
+
+    async def async_qr_bytes(self, r: dict) -> bytes | None:
+        if not r.get("qr_file"):
+            return None
+
+        def read() -> bytes | None:
+            try:
+                with open(self._qr_path(r["id"]), "rb") as f:
+                    return f.read()
+            except OSError:
+                return None
+        return await self.hass.async_add_executor_job(read)
+
+    def _fire_returns(self, events: list[tuple[str, dict]]) -> None:
+        for kind, r in events:
+            line = {"return_new": f"Drop off by {r['deadline']}" if r.get("deadline") else "Return requested",
+                    "return_refunded": f"Refund {r['refund']}" if r.get("refund") else "Refunded",
+                    "return_returned": "Marked as returned"}[kind]
+            self.hass.bus.async_fire(EVENT, {"kind": kind, "return_id": r["id"], "title": r.get("item"), "line": line,
+                                             "order": r.get("order"), "deadline": r.get("deadline"),
+                                             "refund": r.get("refund"), "status": r["status"]})
+        if events:
+            self._changed()
 
     # ---------------------------------------------------------------- actions
     def resolve(self, parcel_id: str | None = None, slot: int | None = None) -> dict:

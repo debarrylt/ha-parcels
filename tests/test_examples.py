@@ -22,7 +22,7 @@ def _cards(x):
 
 def test_each_slot_has_its_links_and_number_box_in_the_list_and_on_its_page():
     views = yaml.safe_load(DASH)["views"]
-    assert [v["path"] for v in views] == ["parcels"] + [f"parcel-{n}" for n in range(1, 9)]
+    assert [v["path"] for v in views] == ["parcels"] + [f"parcel-{n}" for n in range(1, 9)] + [f"return-{n}" for n in range(1, 7)]
     for n in range(1, 9):
         for sections in ([s for s in views[0]["sections"] if f"parcels_slot_{n}_received" in str(s)], views[n]["sections"]):
             cards = list(_cards(sections))
@@ -53,3 +53,25 @@ def test_no_template_where_home_assistant_shows_it_as_text():
     assert "<h2>" not in DASH          # an HTML block turns Markdown off until a blank line
     emails = [c["content"] for c in cards if c.get("title") == "Emails"]
     assert len(emails) == 8 and all("\n- {{" in e for e in emails)
+
+
+def test_each_return_slot_has_a_tile_a_button_and_a_page_with_its_qr_code():
+    views = yaml.safe_load(DASH)["views"]
+    for n in range(1, 7):
+        sections = [s for s in views[0]["sections"] if f"parcels_return_slot_{n}'" in str(s) or f"parcels_return_slot_{n}_returned" in str(s)]
+        assert len(sections) == 1
+        tiles = [c for c in _cards(sections) if c.get("type") == "tile" and c.get("entity") == f"sensor.parcels_return_slot_{n}"]
+        assert len(tiles) == 2 and {t.get("color") for t in tiles} == {"red", None}      # urgent and calm
+        assert all(t["tap_action"]["navigation_path"].endswith(f"/return-{n}") for t in tiles)
+        page = next(v for v in views if v["path"] == f"return-{n}")
+        assert page["subview"] is True
+        assert f"image.parcels_return_slot_{n}_qr" in str(page) and f"button.parcels_return_slot_{n}_returned" in str(page)
+        assert set(re.findall(r"parcels_return_slot_(\d)", str(page))) == {str(n)}
+        assert "return_code_url" in str(page)
+
+
+def test_return_attributes_used_exist():
+    from parcels_core import returns as R
+    used = set(re.findall(r"a\.get\('(\w+)'", DASH.split("title: Return 1", 1)[1].split("title: Return 2")[0]))
+    sample = R.view(R.new_return(M.datetime(2026, 11, 1, tzinfo=M.timezone.utc)), M.date(2026, 11, 1))
+    assert used <= set(sample)
