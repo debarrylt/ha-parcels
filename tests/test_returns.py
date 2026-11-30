@@ -248,3 +248,23 @@ def test_pending_refund_expires_after_60_days():
     other = M.new_store()
     R.apply_return(other, refund(text=f"Order #206-7654321-7654321\nTotal refund* £1.00\n"), "<x>", t(11, 1))
     assert R.apply_return(other, request(), "<req>", t(11, 26))[0][0] == "return_new"      # another order
+
+
+def test_manually_forwarded_request_is_read_from_the_quoted_header():
+    """An older return mail forwarded by hand to the delivery inbox: sender = you, the original is quoted."""
+    fwd = ("---------- Forwarded message ---------\n"
+           "From: Amazon.co.uk <return@amazon.co.uk>\n"
+           "Date: Sun, 15 Nov 2026 at 14:32\n"
+           "Subject: Your return of Blue Widget...\n"
+           "To: <someone@example.com>\n\n" + BODY)
+    got = request(subject="Fwd: Your return of Blue Widget...", sender="Someone <someone@example.com>",
+                  text=fwd, sent_at=t(12, 1))
+    assert got and got["kind"] == "request" and got["order"] == ORDER and got["qr_url"] == QR
+    assert got["item"] == "Blue Widget"
+
+
+def test_forward_of_a_non_return_mail_is_ignored():
+    fwd = ("---------- Forwarded message ---------\nFrom: Shop <orders@example.com>\n"
+           "Subject: Your return of Blue Widget...\n\n" + BODY)
+    assert request(subject="Fwd: Your return of Blue Widget...", sender="someone@example.com", text=fwd) is None
+    assert request(sender="someone@example.com") is None

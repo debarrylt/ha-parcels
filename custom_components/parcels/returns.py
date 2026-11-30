@@ -10,6 +10,7 @@ import secrets
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from .parser import _original_date, _original_sender
 from .rules import Rules
 
 KEEP_DONE = timedelta(days=7)        # returned / refunded returns stay this long
@@ -59,9 +60,14 @@ def parse_return(subject: str, sender: str, text: str, links: list[tuple[str, st
     """A request {"kind": "request", order, asin, item, deadline, location, refund, qr_url, product_image_url,
     return_code_url}, a refund {"kind": "refund", order, asin, item, refund} or None (not a return email)."""
     rr = rules.returns
+    subject = rules.forward_prefix.sub("", subject or "", count=1)
     if not any(s in (sender or "").lower() for s in rr.senders):
-        return None
-    subject = subject or ""
+        # A manual forward (e.g. an older return mail sent on to the delivery inbox by hand): read the quoted header.
+        original, fwd_subject = _original_sender(sender, text or "")
+        if original == sender or not any(s in original.lower() for s in rr.senders):
+            return None
+        subject = fwd_subject or subject
+        sent_at = _original_date(text or "", sent_at) or sent_at
     is_request = any(rx.search(subject.strip()) for rx in rr.request_subject)
     is_refund = not is_request and any(rx.search(subject.strip()) for rx in rr.refund_subject)
     if not (is_request or is_refund):
