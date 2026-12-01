@@ -319,3 +319,40 @@ def test_return_summary_without_a_product_link_still_counts():
 def test_other_return_subjects_are_still_ignored():
     for s in ("Your returns are waiting", "Return summary for your seller account", "Re: your return policy"):
         assert request(subject=s) is None, s
+
+
+# --------------------------------------------------------------- item photo from the product page (email without one)
+LANDING = "https://m.media-amazon.com/images/I/71TESTmain._AC_SL1500_.jpg"
+PAGE = f"""<html><head><meta property="og:image" content="https://m.media-amazon.com/images/I/OGtest._AC_.jpg"></head>
+<body><img src="https://m.media-amazon.com/images/G/01/nav/logo.png">
+<img alt="Blue Widget" src="https://m.media-amazon.com/images/I/71TESTmain._AC_SX342_.jpg" data-old-hires="{LANDING}"
+ class="a-dynamic-image" id="landingImage" data-a-dynamic-image="{{}}">
+<script>var data = {{"colorImages": {{"initial": [{{"hiRes":"https://m.media-amazon.com/images/I/HIREStest._AC_SL1500_.jpg"}}]}}}};</script>
+</body></html>"""
+
+
+def test_product_pages_built_from_the_asin():
+    assert R.product_pages(P.rules(), "B0TEST0001") == ["https://www.amazon.co.uk/dp/B0TEST0001"]
+    for bad in (None, "", "b0test0001", "B0TEST/../x", "B0TEST0001?x=1"):
+        assert R.product_pages(P.rules(), bad) == [], bad
+
+
+def test_photo_from_the_product_page_prefers_the_main_image():
+    assert R.image_from_product_page(P.rules(), PAGE) == LANDING
+    no_hires = PAGE.replace(f' data-old-hires="{LANDING}"', "")
+    assert R.image_from_product_page(P.rules(), no_hires) == "https://m.media-amazon.com/images/I/71TESTmain._AC_SX342_.jpg"
+    only_script = PAGE.split("<img alt")[0] + PAGE.split("</script>")[0].split("<script>")[1]
+    assert R.image_from_product_page(P.rules(), only_script) == "https://m.media-amazon.com/images/I/HIREStest._AC_SL1500_.jpg"
+    only_meta = PAGE.split("<body>")[0]
+    assert R.image_from_product_page(P.rules(), only_meta) == "https://m.media-amazon.com/images/I/OGtest._AC_.jpg"
+    # attribute order doesn't matter; HTML entities are decoded
+    swapped = f'<img data-old-hires="{LANDING}&amp;x" id="landingImage" src="x">'
+    assert R.image_from_product_page(P.rules(), swapped) == LANDING + "&x"
+
+
+def test_photo_from_the_product_page_must_be_a_product_image():
+    """A robot-check page, other hosts or non-product pictures give no photo (the dashboard shows its icon)."""
+    assert R.image_from_product_page(P.rules(), "<html><body>Enter the characters you see below</body></html>") is None
+    evil = '<img id="landingImage" data-old-hires="https://evil.example/images/I/x.jpg" src="http://m.media-amazon.com/images/I/y.jpg">'
+    assert R.image_from_product_page(P.rules(), evil) is None
+    assert R.image_from_product_page(P.rules(), '"hiRes":"https://m.media-amazon.com/images/G/01/placeholder.jpg"') is None

@@ -19,6 +19,7 @@ import json
 import logging
 from datetime import date, datetime, timedelta
 from typing import Any
+from urllib.parse import urlparse
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import Event, HomeAssistant, callback
@@ -35,7 +36,8 @@ from .const import (AI_NONE, AI_OLLAMA, AI_TASK, CONF_AI_ENTITY, CONF_AI_MODE, C
                     CONF_OLLAMA_URL, CONF_SHIP24_KEY, CONF_SHOP_CHECK, CONF_SHOP_EVERY, CONF_SHOP_START,
                     CONF_SHOP_STOP, CONF_T17_PASSWORD, CONF_T17_USERNAME, DEFAULT_OLLAMA_MODEL,
                     uses_own_credentials, LAST_MILE_EVERY, SHIP24_URL, AI_CHECK_INTERVAL, CARRIER_FIX_AFTER, EMAIL_RECORD_DAYS, EVENT, FIRST_RUN_DAYS, HOUSEKEEPING_INTERVAL,
-                    QR_MAX_BYTES, RETURN_QR_DIR, RETURN_QR_TIMEOUT, RETURNS_BACKFILL_DAYS,
+                    QR_MAX_BYTES, RETURN_PAGE_MAX_BYTES, RETURN_PAGE_TIMEOUT, RETURN_PAGE_USER_AGENT, RETURN_QR_DIR,
+                    RETURN_QR_TIMEOUT, RETURNS_BACKFILL_DAYS,
                     SCAN_INTERVAL, SHOP_CHECK_INTERVAL, SHOP_DEFAULTS, SIGNAL_UPDATE, SLOTS, STORE_KEY, STORE_VERSION, TRACK_INTERVAL)
 from .parser import (Extraction, extract, is_home, normalise_tracking, rules,
                      pick_links, shop_links, valid_tracking)
@@ -233,6 +235,8 @@ class ParcelsManager:
             self.last_scan, self.last_error = dt_util.now(), None
             self._housekeeping()
             await self._backfill_returns(entry)
+            for r in [r for r in self.data.get("returns", {}).values() if r.get("status") == "open"]:
+                await self._find_product_image(r)
             await self._backfill_links(entry)
             await self._backfill_shop_links(entry)
             await self._backfill_ship_to(entry)
@@ -605,7 +609,43 @@ class ParcelsManager:
         r = returns.find_by_email(self.data, mail.key)
         if ret["kind"] == "request" and r and r["status"] == "open" and ret.get("qr_url") and not r.get("qr_file"):
             await self._download_qr(r, ret["qr_url"])
+        if ret["kind"] == "request" and r and r["status"] == "open":
+            await self._find_product_image(r)
         self._fire_returns(events)
+
+    async def _find_product_image(self, r: dict) -> None:
+        """A return whose email had no item photo (Amazon hides some): look for it once on the item's web page. Blocked,
+        no photo or any error = no photo (dashboards show their generic icon). Only pages built from the rules'
+        product_page templates are opened, redirects must stay on that host, and the photo must be a product_image."""
+        if r.get("product_image_url") or r.get("image_lookup"):
+            return
+        pages = returns.product_pages(rules(), r.get("asin"))
+        if not pages:
+            return
+        r["image_lookup"] = "none"
+        for page in pages:
+            host = urlparse(page).hostname
+            try:
+                async with asyncio.timeout(RETURN_PAGE_TIMEOUT):
+                    resp = await async_get_clientsession(self.hass).get(
+                        page, max_redirects=3,
+                        headers={"User-Agent": RETURN_PAGE_USER_AGENT, "Accept": "text/html", "Accept-Language": "en"})
+                    if resp.status != 200:
+                        raise ValueError(f"HTTP {resp.status}")
+                    if resp.url.host != host:
+                        raise ValueError(f"redirected to {resp.url.host}")
+                    body = bytearray()
+                    while len(body) < RETURN_PAGE_MAX_BYTES and (chunk := await resp.content.read(65536)):
+                        body += chunk
+                url = returns.image_from_product_page(rules(), bytes(body).decode(resp.charset or "utf-8", "replace"))
+                if not url:
+                    raise ValueError("no photo on the page (blocked?)")
+            except Exception as err:  # noqa: BLE001 - network, timeout, robot check page
+                why = str(err) if isinstance(err, ValueError) else type(err).__name__
+                _LOGGER.info("Parcels: no item photo for return %s from %s: %s", r["id"], page, why)
+                continue
+            r.update(product_image_url=url, image_lookup="page")
+            return
 
     def _qr_path(self, rid: str, ext: str = "png") -> str:
         if not re.fullmatch(r"[0-9a-f]{8}", rid or "") or ext not in ("png", "jpg"):

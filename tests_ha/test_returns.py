@@ -36,7 +36,8 @@ async def _setup(hass):
 def _add_return(m, item, deadline, **kw):
     r = returns.new_return(dt_util.now())
     r.update(item=item, order=ORDER, asin="B0TEST0001", deadline=deadline, location="Post Office Testville, TE1 1ST",
-             refund="£12.99", product_image_url=PHOTO, return_code_url=CODE, **kw)
+             refund="£12.99", product_image_url=PHOTO, return_code_url=CODE)
+    r.update(kw)
     m.data.setdefault("returns", {})[r["id"]] = r
     return r
 
@@ -320,3 +321,74 @@ async def test_set_return_qr_rejects_bad_input(hass, tmp_path):
     assert r["qr_file"] is None
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(DOMAIN, "set_return_qr", {"slot": 3, "path": str(ok)}, blocking=True)
+
+
+# ------------------------------------------------------------ item photo from the product page (email without one)
+PAGE_URL = "https://www.amazon.co.uk/dp/B0TEST0001"
+MAIN = "https://m.media-amazon.com/images/I/71TESTmain._AC_SL1500_.jpg"
+PAGE = (f'<html><body><img alt="Blue Widget" src="https://m.media-amazon.com/images/I/71TESTmain._AC_SX342_.jpg" '
+        f'data-old-hires="{MAIN}" id="landingImage"></body></html>').encode()
+ITEM_LINKS = [("https://www.amazon.co.uk/gp/product/B0TEST0001?ref_=x", "Blue Widget"), (CODE, "Return code")]
+HIDDEN = "https://m.media-amazon.com/images/G/01/TxNotifications/Rio/HiddenAdultASIN_Image2x.jpg"
+
+
+async def _scan_one(hass, m, mail):
+    with patch(FETCH_NEW, AsyncMock(return_value=[mail])), patch(MARK_SEEN, AsyncMock()):
+        await m.async_scan()
+        await m.async_scan()
+    await hass.async_block_till_done()
+    [r] = m.data["returns"].values()
+    return r
+
+
+async def test_email_without_photo_takes_it_from_the_product_page(hass, aioclient_mock):
+    entry, m = await _setup(hass)
+    aioclient_mock.get(QR, content=PNG)
+    aioclient_mock.get(PAGE_URL, content=PAGE, headers={"content-type": "text/html; charset=UTF-8"})
+    r = await _scan_one(hass, m, _email("Your return summary", REQUEST_TEXT, [QR, HIDDEN], ITEM_LINKS))
+    assert r["item"] == "Blue Widget" and r["product_image_url"] == MAIN and r["image_lookup"] == "page"
+    assert hass.states.get("sensor.parcels_return_slot_1").attributes["product_image_url"] == MAIN
+    pages = [c for c in aioclient_mock.mock_calls if str(c[1]).startswith(PAGE_URL)]
+    assert len(pages) == 1, "looked up once, not on every scan"
+    assert "HomeAssistant-Parcels" in pages[0][3]["User-Agent"]
+
+
+async def test_blocked_product_page_leaves_no_photo_and_is_not_retried(hass, aioclient_mock, caplog):
+    entry, m = await _setup(hass)
+    aioclient_mock.get(QR, content=PNG)
+    aioclient_mock.get(PAGE_URL, status=503, content=b"<html>Robot check</html>")
+    r = await _scan_one(hass, m, _email("Your return summary", REQUEST_TEXT, [QR, HIDDEN], ITEM_LINKS))
+    assert r["product_image_url"] is None and r["image_lookup"] == "none" and r["qr_file"]
+    assert hass.states.get("sensor.parcels_return_slot_1").attributes["product_image_url"] is None
+    assert len([c for c in aioclient_mock.mock_calls if str(c[1]).startswith(PAGE_URL)]) == 1
+    assert "no item photo" in caplog.text and "HTTP 503" in caplog.text
+
+
+async def test_robot_check_page_with_200_gives_no_photo(hass, aioclient_mock):
+    entry, m = await _setup(hass)
+    aioclient_mock.get(QR, content=PNG)
+    aioclient_mock.get(PAGE_URL, content=b"<html><form action='/errors/validateCaptcha'></form></html>")
+    r = await _scan_one(hass, m, _email("Your return summary", REQUEST_TEXT, [QR], ITEM_LINKS))
+    assert r["product_image_url"] is None and r["image_lookup"] == "none"
+
+
+async def test_email_with_a_photo_opens_no_page(hass, aioclient_mock):
+    entry, m = await _setup(hass)
+    aioclient_mock.get(QR, content=PNG)
+    r = await _scan_one(hass, m, _email("Your return of Blue Widget", REQUEST_TEXT, [QR, PHOTO], ITEM_LINKS))
+    assert r["product_image_url"] == PHOTO and "image_lookup" not in r and aioclient_mock.call_count == 1
+
+
+async def test_stored_returns_without_photo_are_looked_up_once(hass, aioclient_mock):
+    """Returns saved before this version (no photo, never looked up) get one try at the next scan."""
+    entry, m = await _setup(hass)
+    aioclient_mock.get(PAGE_URL, content=PAGE)
+    old = _add_return(m, "Blue Widget", _in(20), product_image_url=None)
+    done = _add_return(m, "Green Gizmo", _in(20), product_image_url=None, image_lookup="none")
+    gone = _add_return(m, "Red Gadget", _in(20), product_image_url=None, status="returned")
+    m.data["returns_backfilled"] = True
+    with patch(FETCH_NEW, AsyncMock(return_value=[])), patch(MARK_SEEN, AsyncMock()):
+        await m.async_scan()
+        await m.async_scan()
+    assert old["product_image_url"] == MAIN and done["product_image_url"] is None and gone["product_image_url"] is None
+    assert aioclient_mock.call_count == 1

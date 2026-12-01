@@ -34,6 +34,8 @@ class ReturnRules:
     product_image: list[re.Pattern]
     item_link: list[re.Pattern]           # group 1 = the item's product id (ASIN), matched against link URLs
     return_code_link: list[re.Pattern]
+    product_page: tuple[str, ...]                 # item web page templates, {asin} = product id
+    product_page_image: list[re.Pattern]          # group 1 = photo URL in that page
 
 
 class Merchant(NamedTuple):
@@ -70,7 +72,8 @@ _STRUCTS: dict[str, dict[str, type | tuple]] = {
 }
 _RETURNS = "returns"                                # field -> list (senders: plain strings, the others regexes)
 _RETURN_FIELDS = ("senders", "request_subject", "refund_subject", "deadline", "location", "order", "refund_amount",
-                  "qr_image", "product_image", "item_link", "return_code_link")
+                  "qr_image", "product_image", "item_link", "return_code_link", "product_page", "product_page_image")
+_RETURN_STRINGS = ("senders", "product_page")       # plain text; the other fields are regexes
 SECTIONS = set(_LISTS) | set(_STATUS_MAPS) | {_PROBLEMS, _RETURNS} | set(_STRUCTS)
 _FLAGS = {"I": re.I, "M": re.M, "": 0}
 
@@ -123,7 +126,11 @@ def _check_section(name: str, value: Any, source: str, merged: bool) -> None:
         elif name == _RETURNS:
             if key not in _RETURN_FIELDS:
                 raise RulesError(f"{_where(source, name, key)}: unknown field (known: {', '.join(_RETURN_FIELDS)})")
-            _check_list(item, "strings" if key == "senders" else "regexes", "I", source, name, key)
+            _check_list(item, "strings" if key in _RETURN_STRINGS else "regexes", "I", source, name, key)
+            if key == "product_page":
+                for url in item:
+                    if not (url.startswith("https://") and "{asin}" in url):
+                        raise RulesError(f"{_where(source, name, key)}: {url!r} must start with https:// and contain {{asin}}")
             if key == "deadline":
                 for rx in item:
                     if not {"day", "month"} <= set(re.compile(rx).groupindex):
@@ -322,7 +329,9 @@ def _compile(data: dict[str, Any], sources: list[str]) -> Rules:
         ship_to_address_book=[re.compile(p) for p in data["ship_to_address_book"]],
         postcodes=[re.compile(p) for p in data["postcode"]],
         returns=ReturnRules(senders=tuple(str(x).lower() for x in data["returns"]["senders"]),
-                            **{k: [re.compile(p, re.I) for p in data["returns"][k]] for k in _RETURN_FIELDS[1:]}),
+                            product_page=tuple(str(x) for x in data["returns"]["product_page"]),
+                            **{k: [re.compile(p, re.I) for p in data["returns"][k]]
+                               for k in _RETURN_FIELDS if k not in _RETURN_STRINGS}),
         sources=sources)
 
 

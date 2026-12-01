@@ -350,6 +350,10 @@ postcode: ['\b([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b']
 #   product_image    The item's photo URL.
 #   item_link        A product link; group 1 = product id (ASIN). The link text is the item name when the subject has none.
 #   return_code_link A link to the page that shows the return code (fallback when the QR picture is gone).
+#   product_page     Plain text: the item's web page, {asin} = its product id. Opened once when the email has no
+#                    product_image (Amazon hides some items' photos in its emails); first match of product_page_image
+#                    that is also a product_image is used. If the page is blocked, the return just has no photo.
+#   product_page_image  Group 1 = the photo URL in that page's HTML, tried in turn.
 returns:
   senders: [return@amazon.co.uk]
   # "Your return summary" (newer template) has no item in the subject: the item comes from the product link's text.
@@ -368,3 +372,9 @@ returns:
   product_image: ['^https?://m\.media-amazon\.com/images/I/']
   item_link: ['/gp/product/([A-Z0-9]{10})']
   return_code_link: ['_return_code', '/spr/returns/prep\?.*\brmaId=']
+  product_page: ['https://www.amazon.co.uk/dp/{asin}']
+  product_page_image:
+    - '<img(?=[^>]*\bid="landingImage")[^>]*?\bdata-old-hires="(https://[^"]+)"'
+    - '<img(?=[^>]*\bid="landingImage")[^>]*?\ssrc="(https://[^"]+)"'
+    - '"hiRes"\s*:\s*"(https://[^"]+)"'
+    - '<meta(?=[^>]*\bproperty="og:image")[^>]*?\bcontent="(https://[^"]+)"'

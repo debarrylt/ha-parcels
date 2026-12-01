@@ -124,3 +124,14 @@ def test_default_example_uk_behaviour_unchanged():
     sent = datetime(2026, 11, 5, 10, tzinfo=timezone.utc)
     ex = P.extract("Out for delivery", "x@evri.com", "Your parcel H09XYZ0000000042 arrives Friday 6 November", sent)
     assert (ex.status, ex.tracking, str(ex.eta_date)) == ("out_for_delivery", ["H09XYZ0000000042"], "2026-11-06")
+
+
+def test_product_page_rules(tmp_path):
+    r = load(tmp_path, "returns:\n  product_page: ['https://www.amazon.fr/dp/{asin}']\n")
+    assert r.returns.product_page == ("https://www.amazon.co.uk/dp/{asin}", "https://www.amazon.fr/dp/{asin}")
+    assert r.returns.product_page_image                       # compiled regexes
+    for bad in ("http://www.amazon.fr/dp/{asin}", "https://www.amazon.fr/dp/"):
+        with pytest.raises(R.RulesError, match=r"section 'returns', entry 'product_page'.*https://.*\{asin\}"):
+            load(tmp_path, f"returns:\n  product_page: ['{bad}']\n")
+    with pytest.raises(R.RulesError, match=r"entry 'product_page_image'.*bad regex"):
+        load(tmp_path, "returns:\n  product_page_image: ['(']\n")

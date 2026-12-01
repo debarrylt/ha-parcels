@@ -292,6 +292,10 @@ Parcels also follows what you send back. Out of the box it reads Amazon UK's ret
   in `.storage/parcels_returns/` in your Home Assistant configuration folder. It is private: it is not under `www/`, and only
   `image.parcels_return_slot_N_qr` serves it (to logged-in users). It is deleted with the return. If the download fails, the
   return keeps its "return code" link (`return_code_url`) as the fallback.
+- Amazon leaves the item's photo out of some return emails. Parcels then opens the item's page once
+  (`https://www.amazon.co.uk/dp/<product id>`, the rules' `product_page`), as "HomeAssistant-Parcels", and takes its main photo
+  (`product_image_url`). Only an Amazon product photo is accepted. If the page is blocked or has none, the return has no photo
+  and the example dashboard shows its return icon instead.
 - If the QR link had expired before Parcels read the email (no picture was saved), save the code's picture and call
   `parcels.set_return_qr` with `slot` (or `return_id`) and its `path`; `image.parcels_return_slot_N_qr` then shows it.
 - Open returns fill `sensor.parcels_return_slot_1` ... `_6`, soonest deadline first. A return is **urgent** while it is open and

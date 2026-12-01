@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import html
 import re
 import secrets
 from datetime import date, datetime, timedelta
@@ -126,6 +127,24 @@ def parse_return(subject: str, sender: str, text: str, links: list[tuple[str, st
 
 
 # ---------------------------------------------------------------- store
+def product_pages(rules: Rules, asin: str | None) -> list[str]:
+    """The item's web pages to look for a photo in (only for a well-formed product id)."""
+    if not asin or not re.fullmatch(r"[A-Z0-9]{10}", asin):
+        return []
+    return [t.replace("{asin}", asin) for t in rules.returns.product_page]
+
+
+def image_from_product_page(rules: Rules, page: str) -> str | None:
+    """The item's photo URL in its web page: the first product_page_image match that is also a product_image."""
+    rr = rules.returns
+    for rx in rr.product_page_image:
+        for m in rx.finditer(page):
+            url = html.unescape(m.group(1)).strip()
+            if any(p.search(url) for p in rr.product_image):
+                return url
+    return None
+
+
 def returns_of(store: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """The returns (read only: a store without the key stays without it, which triggers the first-run backfill)."""
     return store.get("returns") or {}
