@@ -43,7 +43,8 @@ SYSTEM = """You read one email and extract parcel-delivery facts as JSON. Use on
   shipped, in transit, out for delivery, delivered, failed delivery, ready to collect). Marketing, receipts for
   services, account and security emails are false.
 - merchant: the shop or brand that sold the goods (not the carrier), e.g. "Amazon", "AliExpress", "Acme Store". null if unknown.
-- item: what was bought, max 6 words, e.g. "USB-C hub". null if the email does not say.
+- item: what was bought, max 6 words, e.g. "USB-C hub". null if the email does not say. Never a menu, category or
+  navigation link of the shop's site ("New in | Writing | Leather | Gifts").
 - lines: every product line the email lists, as written: name (the product, e.g. "PLA Basic"), variant (colour, size
   or option exactly as shown, e.g. "Jade White (10100) / Refill / 1 kg", without prices, discounts or sale names; null if none) and quantity (1 if not shown).
   Only goods in this order or parcel, not recommendations or ads. [] if the email lists no products, e.g. a

@@ -928,6 +928,9 @@ class ParcelsManager:
         model.backfill_merges(self.data)
         for src, dst in model.merge_order_twins(self.data, now):
             _LOGGER.info("Parcels: %s joined %s (same order)", src, dst)
+        for src, dst in model.timing_pairs(self.data, now):
+            model.merge(self.data, src, dst, now, "timing")
+            _LOGGER.info("Parcels: %s joined %s (carrier email and shop's shipped email at the same time)", src, dst)
         model.purge(self.data, now)
         gone = [self._qr_file_path(r) for r in returns.purge(self.data, now)
                 if r.get("qr_file") and re.fullmatch(r"[0-9a-f]{8}\.(?:png|jpg)", r["qr_file"])]

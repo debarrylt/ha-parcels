@@ -30,6 +30,11 @@ Ship24. You confirm reception with one tap, and Home Assistant fires events you 
    guess it) and polled every 15 minutes. With a Ship24 key, parcels handed from an export carrier (4PX, Yanwen...) to a
    local carrier are joined to the local carrier's parcel.
 5. **Parcels.** Parcels carry status, ETA and follow-up flags. A "delivered" sticks until you confirm reception.
+   Some shops email "shipped" without a tracking number while the carrier emails the number without naming the shop
+   (a shop shipping through Global-e with DHL Express, for example). When such a carrier email and the shop's "shipped"
+   email arrive within 36 hours of each other, and neither has another candidate, they become one parcel. Its card
+   shows "shipped at the same time (check)"; if two shops or two carrier parcels fit, nothing is joined (use
+   `parcels.merge`).
 
 **Email bodies are never stored.** Only a reference (IMAP UID and Message-ID, a subject line of up to 120 characters
 and a short note of what each email changed) is kept in Home Assistant's storage, so emails can be fetched again when

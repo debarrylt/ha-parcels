@@ -809,3 +809,68 @@ def test_email_note_says_what_the_email_changed():
                   t(5), "k2")
     assert p["emails"][-1]["note"] == "Delayed · new date Mon 9 Nov"
     assert M.view(p, date(2026, 11, 5))["emails"][-1]["note"] == "Delayed · new date Mon 9 Nov"
+
+
+def _timing_store(*parcels):
+    store = M.new_store()
+    for p in parcels:
+        store["parcels"][p["id"]] = p
+    return store
+
+
+def _shop_shipped(at, merchant="Example Pens"):
+    """A shop's parcel: confirmation, then "your order has been shipped" naming only the shop's own order number."""
+    return {**M.new_parcel(t(5)), "merchant": merchant, "order": "EP10000042", "status": "in_transit",
+            "status_at": at.isoformat(), "emails": [{"key": "a", "date": t(5).isoformat()}, {"key": "b", "date": at.isoformat()}]}
+
+
+def _carrier_only(at, number="1000000042"):
+    """An express carrier's "your shipment is on its way": the waybill, no shop, no order."""
+    return {**M.new_parcel(at), "carrier": "dhl_express", "tracking": [number], "status": "in_transit",
+            "status_at": at.isoformat(), "emails": [{"key": "c" + number, "date": at.isoformat()}]}
+
+
+def test_shop_shipped_email_and_carrier_email_at_the_same_time_are_one_parcel():
+    """Montblanc via Global-e (Dec 2026): the shop's "shipped" email gave no waybill, DHL Express's gave no shop; they
+    came two hours apart. The shop's parcel is kept and gets the carrier's number."""
+    shop, dhl = _shop_shipped(t(7, 20)), _carrier_only(t(7, 18))
+    store = _timing_store(shop, dhl)
+    assert M.timing_pairs(store, t(7, 21)) == [(dhl["id"], shop["id"])]
+    M.merge(store, dhl["id"], shop["id"], t(7, 21), "timing")
+    assert shop["tracking"] == ["1000000042"] and shop["carrier"] == "dhl_express" and dhl["merged_into"] == shop["id"]
+    assert "(check)" in M.view(shop, t(7).date())["merged"][0]
+    assert M.timing_pairs(store, t(7, 22)) == []
+
+
+def test_timing_pairs_only_when_each_is_the_only_candidate():
+    shop, dhl = _shop_shipped(t(7, 20)), _carrier_only(t(7, 18))
+    assert M.timing_pairs(_timing_store(shop, dhl, _carrier_only(t(7, 9), "1000000077")), t(7, 21)) == []   # two carriers
+    assert M.timing_pairs(_timing_store(shop, dhl, _shop_shipped(t(7, 10), "Other Shop")), t(7, 21)) == []  # two shops
+    assert M.timing_pairs(_timing_store(_shop_shipped(t(4, 8)), _carrier_only(t(7, 18))), t(7, 21)) == []  # days apart
+
+
+def test_timing_pairs_leave_tracked_amazon_unshipped_and_shop_named_parcels_alone():
+    dhl = _carrier_only(t(7, 18))
+    tracked = {**_shop_shipped(t(7, 20)), "tracking": ["GN876543216GB"]}
+    amazon = _shop_shipped(t(7, 20), "Amazon")
+    ordered = {**_shop_shipped(t(7, 20)), "status": "ordered"}
+    named = {**_carrier_only(t(7, 18), "1000000099"), "merchant": "Example Pens"}
+    for other in (tracked, amazon, ordered):
+        assert M.timing_pairs(_timing_store(other, dhl), t(7, 21)) == [], other["merchant"]
+    assert M.timing_pairs(_timing_store(_shop_shipped(t(7, 20)), named), t(7, 21)) == []
+
+
+def test_an_email_listing_no_products_keeps_the_known_item():
+    """Montblanc's "shipped" email lists no products: the AI read its menu bar ("Writing leather gifts") as the item."""
+    store = M.new_store()
+    conf = P.Extraction(is_shipping=True, merchant="Example Pens", order="EP10000042", status="ordered", item="Digital notebook",
+                        lines=[{"name": "Digital notebook", "variant": None, "qty": 1}], sent_at=t(5))
+    p, _ = M.apply_extraction(store, conf, {"key": "a", "uid": 1, "date": t(5).isoformat(), "subject": "x"}, t(5), "llm")
+    shipped = P.Extraction(is_shipping=True, merchant="Example Pens", order="EP10000042", status="in_transit", item="Writing leather gifts",
+                           sent_at=t(7))
+    q, _ = M.apply_extraction(store, shipped, {"key": "b", "uid": 2, "date": t(7).isoformat(), "subject": "y"}, t(7), "llm")
+    assert q is p and p["item"] == "Digital notebook"
+    better = P.Extraction(is_shipping=True, merchant="Example Pens", order="EP10000042", status="in_transit", item="Digital notebook set",
+                          lines=[{"name": "Digital notebook set", "variant": None, "qty": 1}], sent_at=t(8))
+    M.apply_extraction(store, better, {"key": "c", "uid": 3, "date": t(8).isoformat(), "subject": "z"}, t(8), "llm")
+    assert p["item"] == "Digital notebook set"    # an email that does list the goods still corrects it
