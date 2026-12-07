@@ -320,8 +320,9 @@ Parcels also follows what you send back. Out of the box it reads Amazon UK's ret
 - The first time Parcels runs with this feature it reads the last 90 days of mail from the return senders, so existing returns
   appear (their QR links have expired by then; the return code link works). Nothing is marked as read.
 
-The example dashboard has a Returns section with a tile per slot (red when urgent), a Returned button, and a page per return that
-shows the QR code.
+The example dashboard has a Returns section with a tile per slot (red when urgent, blue once dropped off), the return's step
+(Initiated, Dropped off, Refunded), **Dropped off** and **Refunded** buttons (each shown only while it applies), and a page per
+return that shows the QR code.
 
 ### Other countries and shops
 

@@ -5,9 +5,10 @@
 # only while a parcel occupies it. Tapping a parcel opens its detail view (subviews parcel-1..8 at the end of the file;
 # the navigation path assumes the dashboard URL /dashboard-parcels, change it to yours).
 # A parcel without a tracking number shows its order and Shop links and a box to type the number; both go once it has one.
-# Returns (sensor.parcels_return_slot_1..6, open returns by deadline) have their own sections below the parcels: a tile per
-# return (red when less than 14 days are left, its state is the item), a Returned button, and a detail view
-# (return-1..6) with the QR code picture. todo.parcels_returns lists them too (tick = returned).
+# Returns (sensor.parcels_return_slot_1..6: open by deadline, then dropped off) have their own sections below the parcels: a tile per
+# return (red when less than 14 days are left, blue once dropped off, its state is the item), its step
+# (Initiated / Dropped off / Refunded), Dropped off and Refunded buttons (each shown while it applies), and a detail view
+# (return-1..6) with the QR code picture. todo.parcels_returns lists the ones to drop off (tick = dropped off).
 # The to-do list at the bottom holds every parcel: tick = received; add one by hand with "tracking: <number>" in the
 # description.
 title: Parcels
@@ -505,8 +506,9 @@ views:
           - type: markdown
             text_only: true
             content: >-
-              Open returns, soonest deadline first. Red = less than 14 days left. Tap one for its QR code.
-              Press Returned once you have dropped it off; the refund email closes it later.
+              Returns still to drop off (soonest deadline first, red = less than 14 days left), then the ones waiting
+              for their refund. Tap one for its QR code. The emails move them along; the buttons do it by hand.
+              A return leaves the list once it is refunded.
         visibility:
           - condition: state
             entity: sensor.parcels_returns
@@ -515,46 +517,81 @@ views:
         cards:
           - type: conditional
             conditions:
-              - condition: numeric_state
-                entity: sensor.parcels_return_slot_1
-                attribute: days_left
-                below: 14
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_1, attribute: step, below: 1.5}
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_1, attribute: days_left, below: 14}
             card:
               type: tile
               entity: sensor.parcels_return_slot_1
               name: Return 1
-              icon: mdi:package-up
+              icon: mdi:keyboard-return
               color: red
               state_content: [state, deadline, days_left]
               grid_options: {columns: 12}
               tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-1}
           - type: conditional
             conditions:
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_1, attribute: step, below: 1.5}
               - condition: not
                 conditions:
-                  - condition: numeric_state
-                    entity: sensor.parcels_return_slot_1
-                    attribute: days_left
-                    below: 14
+                  - {condition: numeric_state, entity: sensor.parcels_return_slot_1, attribute: days_left, below: 14}
             card:
               type: tile
               entity: sensor.parcels_return_slot_1
               name: Return 1
-              icon: mdi:package-up
+              icon: mdi:keyboard-return
               state_content: [state, deadline, days_left]
               grid_options: {columns: 12}
               tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-1}
-          - type: tile
-            entity: button.parcels_return_slot_1_returned
-            name: Returned
-            icon: mdi:package-up
-            color: green
-            hide_state: true
-            grid_options: {columns: 12}
-            tap_action:
-              action: perform-action
-              perform_action: button.press
-              target: {entity_id: button.parcels_return_slot_1_returned}
+          - type: conditional
+            conditions:
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_1, attribute: step, above: 1.5}
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_1
+              name: Return 1
+              icon: mdi:truck-fast-outline
+              color: blue
+              state_content: [state, status_text, refund_by]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-1}
+          - type: markdown
+            text_only: true
+            content: >-
+              {% set step = state_attr('sensor.parcels_return_slot_1', 'step') or 1 %}{% for label in ['Initiated', 'Dropped off', 'Refunded'] %}<ha-icon icon="{{ 'mdi:check-circle' if loop.index < step or step == 3 else ('mdi:record-circle' if loop.index == step else 'mdi:circle-outline') }}"></ha-icon> {% if loop.index == step %}**{{ label }}**{% else %}{{ label }}{% endif %}{{ '  ' if not loop.last }}{% endfor %}
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_1_returned, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_1_returned
+              name: Dropped off
+              icon: mdi:package-variant-closed-check
+              color: blue
+              hide_state: true
+              grid_options: {columns: 6}
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_1_returned}
+                confirmation:
+                  text: "Mark this return as dropped off?"
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_1_refunded, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_1_refunded
+              name: Refunded
+              icon: mdi:cash-check
+              color: green
+              hide_state: true
+              grid_options: {columns: 6}
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_1_refunded}
+                confirmation:
+                  text: "Mark this return as refunded?"
         visibility:
           - condition: state
             entity: sensor.parcels_return_slot_1
@@ -563,46 +600,81 @@ views:
         cards:
           - type: conditional
             conditions:
-              - condition: numeric_state
-                entity: sensor.parcels_return_slot_2
-                attribute: days_left
-                below: 14
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_2, attribute: step, below: 1.5}
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_2, attribute: days_left, below: 14}
             card:
               type: tile
               entity: sensor.parcels_return_slot_2
               name: Return 2
-              icon: mdi:package-up
+              icon: mdi:keyboard-return
               color: red
               state_content: [state, deadline, days_left]
               grid_options: {columns: 12}
               tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-2}
           - type: conditional
             conditions:
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_2, attribute: step, below: 1.5}
               - condition: not
                 conditions:
-                  - condition: numeric_state
-                    entity: sensor.parcels_return_slot_2
-                    attribute: days_left
-                    below: 14
+                  - {condition: numeric_state, entity: sensor.parcels_return_slot_2, attribute: days_left, below: 14}
             card:
               type: tile
               entity: sensor.parcels_return_slot_2
               name: Return 2
-              icon: mdi:package-up
+              icon: mdi:keyboard-return
               state_content: [state, deadline, days_left]
               grid_options: {columns: 12}
               tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-2}
-          - type: tile
-            entity: button.parcels_return_slot_2_returned
-            name: Returned
-            icon: mdi:package-up
-            color: green
-            hide_state: true
-            grid_options: {columns: 12}
-            tap_action:
-              action: perform-action
-              perform_action: button.press
-              target: {entity_id: button.parcels_return_slot_2_returned}
+          - type: conditional
+            conditions:
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_2, attribute: step, above: 1.5}
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_2
+              name: Return 2
+              icon: mdi:truck-fast-outline
+              color: blue
+              state_content: [state, status_text, refund_by]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-2}
+          - type: markdown
+            text_only: true
+            content: >-
+              {% set step = state_attr('sensor.parcels_return_slot_2', 'step') or 1 %}{% for label in ['Initiated', 'Dropped off', 'Refunded'] %}<ha-icon icon="{{ 'mdi:check-circle' if loop.index < step or step == 3 else ('mdi:record-circle' if loop.index == step else 'mdi:circle-outline') }}"></ha-icon> {% if loop.index == step %}**{{ label }}**{% else %}{{ label }}{% endif %}{{ '  ' if not loop.last }}{% endfor %}
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_2_returned, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_2_returned
+              name: Dropped off
+              icon: mdi:package-variant-closed-check
+              color: blue
+              hide_state: true
+              grid_options: {columns: 6}
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_2_returned}
+                confirmation:
+                  text: "Mark this return as dropped off?"
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_2_refunded, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_2_refunded
+              name: Refunded
+              icon: mdi:cash-check
+              color: green
+              hide_state: true
+              grid_options: {columns: 6}
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_2_refunded}
+                confirmation:
+                  text: "Mark this return as refunded?"
         visibility:
           - condition: state
             entity: sensor.parcels_return_slot_2
@@ -611,46 +683,81 @@ views:
         cards:
           - type: conditional
             conditions:
-              - condition: numeric_state
-                entity: sensor.parcels_return_slot_3
-                attribute: days_left
-                below: 14
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_3, attribute: step, below: 1.5}
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_3, attribute: days_left, below: 14}
             card:
               type: tile
               entity: sensor.parcels_return_slot_3
               name: Return 3
-              icon: mdi:package-up
+              icon: mdi:keyboard-return
               color: red
               state_content: [state, deadline, days_left]
               grid_options: {columns: 12}
               tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-3}
           - type: conditional
             conditions:
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_3, attribute: step, below: 1.5}
               - condition: not
                 conditions:
-                  - condition: numeric_state
-                    entity: sensor.parcels_return_slot_3
-                    attribute: days_left
-                    below: 14
+                  - {condition: numeric_state, entity: sensor.parcels_return_slot_3, attribute: days_left, below: 14}
             card:
               type: tile
               entity: sensor.parcels_return_slot_3
               name: Return 3
-              icon: mdi:package-up
+              icon: mdi:keyboard-return
               state_content: [state, deadline, days_left]
               grid_options: {columns: 12}
               tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-3}
-          - type: tile
-            entity: button.parcels_return_slot_3_returned
-            name: Returned
-            icon: mdi:package-up
-            color: green
-            hide_state: true
-            grid_options: {columns: 12}
-            tap_action:
-              action: perform-action
-              perform_action: button.press
-              target: {entity_id: button.parcels_return_slot_3_returned}
+          - type: conditional
+            conditions:
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_3, attribute: step, above: 1.5}
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_3
+              name: Return 3
+              icon: mdi:truck-fast-outline
+              color: blue
+              state_content: [state, status_text, refund_by]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-3}
+          - type: markdown
+            text_only: true
+            content: >-
+              {% set step = state_attr('sensor.parcels_return_slot_3', 'step') or 1 %}{% for label in ['Initiated', 'Dropped off', 'Refunded'] %}<ha-icon icon="{{ 'mdi:check-circle' if loop.index < step or step == 3 else ('mdi:record-circle' if loop.index == step else 'mdi:circle-outline') }}"></ha-icon> {% if loop.index == step %}**{{ label }}**{% else %}{{ label }}{% endif %}{{ '  ' if not loop.last }}{% endfor %}
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_3_returned, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_3_returned
+              name: Dropped off
+              icon: mdi:package-variant-closed-check
+              color: blue
+              hide_state: true
+              grid_options: {columns: 6}
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_3_returned}
+                confirmation:
+                  text: "Mark this return as dropped off?"
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_3_refunded, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_3_refunded
+              name: Refunded
+              icon: mdi:cash-check
+              color: green
+              hide_state: true
+              grid_options: {columns: 6}
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_3_refunded}
+                confirmation:
+                  text: "Mark this return as refunded?"
         visibility:
           - condition: state
             entity: sensor.parcels_return_slot_3
@@ -659,46 +766,81 @@ views:
         cards:
           - type: conditional
             conditions:
-              - condition: numeric_state
-                entity: sensor.parcels_return_slot_4
-                attribute: days_left
-                below: 14
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_4, attribute: step, below: 1.5}
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_4, attribute: days_left, below: 14}
             card:
               type: tile
               entity: sensor.parcels_return_slot_4
               name: Return 4
-              icon: mdi:package-up
+              icon: mdi:keyboard-return
               color: red
               state_content: [state, deadline, days_left]
               grid_options: {columns: 12}
               tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-4}
           - type: conditional
             conditions:
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_4, attribute: step, below: 1.5}
               - condition: not
                 conditions:
-                  - condition: numeric_state
-                    entity: sensor.parcels_return_slot_4
-                    attribute: days_left
-                    below: 14
+                  - {condition: numeric_state, entity: sensor.parcels_return_slot_4, attribute: days_left, below: 14}
             card:
               type: tile
               entity: sensor.parcels_return_slot_4
               name: Return 4
-              icon: mdi:package-up
+              icon: mdi:keyboard-return
               state_content: [state, deadline, days_left]
               grid_options: {columns: 12}
               tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-4}
-          - type: tile
-            entity: button.parcels_return_slot_4_returned
-            name: Returned
-            icon: mdi:package-up
-            color: green
-            hide_state: true
-            grid_options: {columns: 12}
-            tap_action:
-              action: perform-action
-              perform_action: button.press
-              target: {entity_id: button.parcels_return_slot_4_returned}
+          - type: conditional
+            conditions:
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_4, attribute: step, above: 1.5}
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_4
+              name: Return 4
+              icon: mdi:truck-fast-outline
+              color: blue
+              state_content: [state, status_text, refund_by]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-4}
+          - type: markdown
+            text_only: true
+            content: >-
+              {% set step = state_attr('sensor.parcels_return_slot_4', 'step') or 1 %}{% for label in ['Initiated', 'Dropped off', 'Refunded'] %}<ha-icon icon="{{ 'mdi:check-circle' if loop.index < step or step == 3 else ('mdi:record-circle' if loop.index == step else 'mdi:circle-outline') }}"></ha-icon> {% if loop.index == step %}**{{ label }}**{% else %}{{ label }}{% endif %}{{ '  ' if not loop.last }}{% endfor %}
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_4_returned, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_4_returned
+              name: Dropped off
+              icon: mdi:package-variant-closed-check
+              color: blue
+              hide_state: true
+              grid_options: {columns: 6}
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_4_returned}
+                confirmation:
+                  text: "Mark this return as dropped off?"
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_4_refunded, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_4_refunded
+              name: Refunded
+              icon: mdi:cash-check
+              color: green
+              hide_state: true
+              grid_options: {columns: 6}
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_4_refunded}
+                confirmation:
+                  text: "Mark this return as refunded?"
         visibility:
           - condition: state
             entity: sensor.parcels_return_slot_4
@@ -707,46 +849,81 @@ views:
         cards:
           - type: conditional
             conditions:
-              - condition: numeric_state
-                entity: sensor.parcels_return_slot_5
-                attribute: days_left
-                below: 14
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_5, attribute: step, below: 1.5}
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_5, attribute: days_left, below: 14}
             card:
               type: tile
               entity: sensor.parcels_return_slot_5
               name: Return 5
-              icon: mdi:package-up
+              icon: mdi:keyboard-return
               color: red
               state_content: [state, deadline, days_left]
               grid_options: {columns: 12}
               tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-5}
           - type: conditional
             conditions:
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_5, attribute: step, below: 1.5}
               - condition: not
                 conditions:
-                  - condition: numeric_state
-                    entity: sensor.parcels_return_slot_5
-                    attribute: days_left
-                    below: 14
+                  - {condition: numeric_state, entity: sensor.parcels_return_slot_5, attribute: days_left, below: 14}
             card:
               type: tile
               entity: sensor.parcels_return_slot_5
               name: Return 5
-              icon: mdi:package-up
+              icon: mdi:keyboard-return
               state_content: [state, deadline, days_left]
               grid_options: {columns: 12}
               tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-5}
-          - type: tile
-            entity: button.parcels_return_slot_5_returned
-            name: Returned
-            icon: mdi:package-up
-            color: green
-            hide_state: true
-            grid_options: {columns: 12}
-            tap_action:
-              action: perform-action
-              perform_action: button.press
-              target: {entity_id: button.parcels_return_slot_5_returned}
+          - type: conditional
+            conditions:
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_5, attribute: step, above: 1.5}
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_5
+              name: Return 5
+              icon: mdi:truck-fast-outline
+              color: blue
+              state_content: [state, status_text, refund_by]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-5}
+          - type: markdown
+            text_only: true
+            content: >-
+              {% set step = state_attr('sensor.parcels_return_slot_5', 'step') or 1 %}{% for label in ['Initiated', 'Dropped off', 'Refunded'] %}<ha-icon icon="{{ 'mdi:check-circle' if loop.index < step or step == 3 else ('mdi:record-circle' if loop.index == step else 'mdi:circle-outline') }}"></ha-icon> {% if loop.index == step %}**{{ label }}**{% else %}{{ label }}{% endif %}{{ '  ' if not loop.last }}{% endfor %}
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_5_returned, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_5_returned
+              name: Dropped off
+              icon: mdi:package-variant-closed-check
+              color: blue
+              hide_state: true
+              grid_options: {columns: 6}
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_5_returned}
+                confirmation:
+                  text: "Mark this return as dropped off?"
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_5_refunded, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_5_refunded
+              name: Refunded
+              icon: mdi:cash-check
+              color: green
+              hide_state: true
+              grid_options: {columns: 6}
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_5_refunded}
+                confirmation:
+                  text: "Mark this return as refunded?"
         visibility:
           - condition: state
             entity: sensor.parcels_return_slot_5
@@ -755,46 +932,81 @@ views:
         cards:
           - type: conditional
             conditions:
-              - condition: numeric_state
-                entity: sensor.parcels_return_slot_6
-                attribute: days_left
-                below: 14
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_6, attribute: step, below: 1.5}
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_6, attribute: days_left, below: 14}
             card:
               type: tile
               entity: sensor.parcels_return_slot_6
               name: Return 6
-              icon: mdi:package-up
+              icon: mdi:keyboard-return
               color: red
               state_content: [state, deadline, days_left]
               grid_options: {columns: 12}
               tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-6}
           - type: conditional
             conditions:
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_6, attribute: step, below: 1.5}
               - condition: not
                 conditions:
-                  - condition: numeric_state
-                    entity: sensor.parcels_return_slot_6
-                    attribute: days_left
-                    below: 14
+                  - {condition: numeric_state, entity: sensor.parcels_return_slot_6, attribute: days_left, below: 14}
             card:
               type: tile
               entity: sensor.parcels_return_slot_6
               name: Return 6
-              icon: mdi:package-up
+              icon: mdi:keyboard-return
               state_content: [state, deadline, days_left]
               grid_options: {columns: 12}
               tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-6}
-          - type: tile
-            entity: button.parcels_return_slot_6_returned
-            name: Returned
-            icon: mdi:package-up
-            color: green
-            hide_state: true
-            grid_options: {columns: 12}
-            tap_action:
-              action: perform-action
-              perform_action: button.press
-              target: {entity_id: button.parcels_return_slot_6_returned}
+          - type: conditional
+            conditions:
+              - {condition: numeric_state, entity: sensor.parcels_return_slot_6, attribute: step, above: 1.5}
+            card:
+              type: tile
+              entity: sensor.parcels_return_slot_6
+              name: Return 6
+              icon: mdi:truck-fast-outline
+              color: blue
+              state_content: [state, status_text, refund_by]
+              grid_options: {columns: 12}
+              tap_action: {action: navigate, navigation_path: /dashboard-parcels/return-6}
+          - type: markdown
+            text_only: true
+            content: >-
+              {% set step = state_attr('sensor.parcels_return_slot_6', 'step') or 1 %}{% for label in ['Initiated', 'Dropped off', 'Refunded'] %}<ha-icon icon="{{ 'mdi:check-circle' if loop.index < step or step == 3 else ('mdi:record-circle' if loop.index == step else 'mdi:circle-outline') }}"></ha-icon> {% if loop.index == step %}**{{ label }}**{% else %}{{ label }}{% endif %}{{ '  ' if not loop.last }}{% endfor %}
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_6_returned, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_6_returned
+              name: Dropped off
+              icon: mdi:package-variant-closed-check
+              color: blue
+              hide_state: true
+              grid_options: {columns: 6}
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_6_returned}
+                confirmation:
+                  text: "Mark this return as dropped off?"
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_6_refunded, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_6_refunded
+              name: Refunded
+              icon: mdi:cash-check
+              color: green
+              hide_state: true
+              grid_options: {columns: 6}
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_6_refunded}
+                confirmation:
+                  text: "Mark this return as refunded?"
         visibility:
           - condition: state
             entity: sensor.parcels_return_slot_6
@@ -1140,23 +1352,47 @@ views:
             content: >-
               **{{ states('sensor.parcels_return_slot_1') }}**<br><br>
               {% set a = (states.sensor.parcels_return_slot_1.attributes if states.sensor.parcels_return_slot_1 else {}) %}
-              **Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>
+              {% set step = a.get('step') or 1 %}**Status:** {{ a.get('status_text') or 'Initiated' }}{% if step == 2 and a.get('returned_at') %} on {{ as_datetime(a.get('returned_at')).strftime('%-d %B') }}{% endif %}{% if step == 3 and a.get('refunded_at') %} on {{ as_datetime(a.get('refunded_at')).strftime('%-d %B') }}{% endif %}<br>
+              {% if step == 1 %}**Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>{% endif %}
+              {% if step == 2 and a.get('refund_by') %}**Refund expected by:** {{ a.get('refund_by') }}<br>{% endif %}
               **Where:** {{ a.get('location') or 'unknown' }}<br>
               **Order:** {{ a.get('order') or '-' }}<br>
               **Refund:** {{ a.get('refund') or '-' }}<br>
               {% if not a.get('has_qr') and a.get('return_code_url') %}No QR picture was saved. [Show the return code]({{ a.get('return_code_url') }})<br>{% endif %}
               {% if a.get('has_qr') and a.get('return_code_url') %}[Return code page]({{ a.get('return_code_url') }})<br>{% endif %}
               {% if a.get('product_image_url') %}![]({{ a.get('product_image_url') }}){% endif %}
-          - type: tile
-            entity: button.parcels_return_slot_1_returned
-            name: Returned
-            icon: mdi:package-up
-            color: green
-            hide_state: true
-            tap_action:
-              action: perform-action
-              perform_action: button.press
-              target: {entity_id: button.parcels_return_slot_1_returned}
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_1_returned, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_1_returned
+              name: Dropped off
+              icon: mdi:package-variant-closed-check
+              color: blue
+              hide_state: true
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_1_returned}
+                confirmation:
+                  text: "Mark this return as dropped off?"
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_1_refunded, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_1_refunded
+              name: Refunded
+              icon: mdi:cash-check
+              color: green
+              hide_state: true
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_1_refunded}
+                confirmation:
+                  text: "Mark this return as refunded?"
   - title: Return 2
     path: return-2
     subview: true
@@ -1180,23 +1416,47 @@ views:
             content: >-
               **{{ states('sensor.parcels_return_slot_2') }}**<br><br>
               {% set a = (states.sensor.parcels_return_slot_2.attributes if states.sensor.parcels_return_slot_2 else {}) %}
-              **Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>
+              {% set step = a.get('step') or 1 %}**Status:** {{ a.get('status_text') or 'Initiated' }}{% if step == 2 and a.get('returned_at') %} on {{ as_datetime(a.get('returned_at')).strftime('%-d %B') }}{% endif %}{% if step == 3 and a.get('refunded_at') %} on {{ as_datetime(a.get('refunded_at')).strftime('%-d %B') }}{% endif %}<br>
+              {% if step == 1 %}**Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>{% endif %}
+              {% if step == 2 and a.get('refund_by') %}**Refund expected by:** {{ a.get('refund_by') }}<br>{% endif %}
               **Where:** {{ a.get('location') or 'unknown' }}<br>
               **Order:** {{ a.get('order') or '-' }}<br>
               **Refund:** {{ a.get('refund') or '-' }}<br>
               {% if not a.get('has_qr') and a.get('return_code_url') %}No QR picture was saved. [Show the return code]({{ a.get('return_code_url') }})<br>{% endif %}
               {% if a.get('has_qr') and a.get('return_code_url') %}[Return code page]({{ a.get('return_code_url') }})<br>{% endif %}
               {% if a.get('product_image_url') %}![]({{ a.get('product_image_url') }}){% endif %}
-          - type: tile
-            entity: button.parcels_return_slot_2_returned
-            name: Returned
-            icon: mdi:package-up
-            color: green
-            hide_state: true
-            tap_action:
-              action: perform-action
-              perform_action: button.press
-              target: {entity_id: button.parcels_return_slot_2_returned}
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_2_returned, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_2_returned
+              name: Dropped off
+              icon: mdi:package-variant-closed-check
+              color: blue
+              hide_state: true
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_2_returned}
+                confirmation:
+                  text: "Mark this return as dropped off?"
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_2_refunded, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_2_refunded
+              name: Refunded
+              icon: mdi:cash-check
+              color: green
+              hide_state: true
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_2_refunded}
+                confirmation:
+                  text: "Mark this return as refunded?"
   - title: Return 3
     path: return-3
     subview: true
@@ -1220,23 +1480,47 @@ views:
             content: >-
               **{{ states('sensor.parcels_return_slot_3') }}**<br><br>
               {% set a = (states.sensor.parcels_return_slot_3.attributes if states.sensor.parcels_return_slot_3 else {}) %}
-              **Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>
+              {% set step = a.get('step') or 1 %}**Status:** {{ a.get('status_text') or 'Initiated' }}{% if step == 2 and a.get('returned_at') %} on {{ as_datetime(a.get('returned_at')).strftime('%-d %B') }}{% endif %}{% if step == 3 and a.get('refunded_at') %} on {{ as_datetime(a.get('refunded_at')).strftime('%-d %B') }}{% endif %}<br>
+              {% if step == 1 %}**Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>{% endif %}
+              {% if step == 2 and a.get('refund_by') %}**Refund expected by:** {{ a.get('refund_by') }}<br>{% endif %}
               **Where:** {{ a.get('location') or 'unknown' }}<br>
               **Order:** {{ a.get('order') or '-' }}<br>
               **Refund:** {{ a.get('refund') or '-' }}<br>
               {% if not a.get('has_qr') and a.get('return_code_url') %}No QR picture was saved. [Show the return code]({{ a.get('return_code_url') }})<br>{% endif %}
               {% if a.get('has_qr') and a.get('return_code_url') %}[Return code page]({{ a.get('return_code_url') }})<br>{% endif %}
               {% if a.get('product_image_url') %}![]({{ a.get('product_image_url') }}){% endif %}
-          - type: tile
-            entity: button.parcels_return_slot_3_returned
-            name: Returned
-            icon: mdi:package-up
-            color: green
-            hide_state: true
-            tap_action:
-              action: perform-action
-              perform_action: button.press
-              target: {entity_id: button.parcels_return_slot_3_returned}
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_3_returned, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_3_returned
+              name: Dropped off
+              icon: mdi:package-variant-closed-check
+              color: blue
+              hide_state: true
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_3_returned}
+                confirmation:
+                  text: "Mark this return as dropped off?"
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_3_refunded, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_3_refunded
+              name: Refunded
+              icon: mdi:cash-check
+              color: green
+              hide_state: true
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_3_refunded}
+                confirmation:
+                  text: "Mark this return as refunded?"
   - title: Return 4
     path: return-4
     subview: true
@@ -1260,23 +1544,47 @@ views:
             content: >-
               **{{ states('sensor.parcels_return_slot_4') }}**<br><br>
               {% set a = (states.sensor.parcels_return_slot_4.attributes if states.sensor.parcels_return_slot_4 else {}) %}
-              **Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>
+              {% set step = a.get('step') or 1 %}**Status:** {{ a.get('status_text') or 'Initiated' }}{% if step == 2 and a.get('returned_at') %} on {{ as_datetime(a.get('returned_at')).strftime('%-d %B') }}{% endif %}{% if step == 3 and a.get('refunded_at') %} on {{ as_datetime(a.get('refunded_at')).strftime('%-d %B') }}{% endif %}<br>
+              {% if step == 1 %}**Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>{% endif %}
+              {% if step == 2 and a.get('refund_by') %}**Refund expected by:** {{ a.get('refund_by') }}<br>{% endif %}
               **Where:** {{ a.get('location') or 'unknown' }}<br>
               **Order:** {{ a.get('order') or '-' }}<br>
               **Refund:** {{ a.get('refund') or '-' }}<br>
               {% if not a.get('has_qr') and a.get('return_code_url') %}No QR picture was saved. [Show the return code]({{ a.get('return_code_url') }})<br>{% endif %}
               {% if a.get('has_qr') and a.get('return_code_url') %}[Return code page]({{ a.get('return_code_url') }})<br>{% endif %}
               {% if a.get('product_image_url') %}![]({{ a.get('product_image_url') }}){% endif %}
-          - type: tile
-            entity: button.parcels_return_slot_4_returned
-            name: Returned
-            icon: mdi:package-up
-            color: green
-            hide_state: true
-            tap_action:
-              action: perform-action
-              perform_action: button.press
-              target: {entity_id: button.parcels_return_slot_4_returned}
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_4_returned, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_4_returned
+              name: Dropped off
+              icon: mdi:package-variant-closed-check
+              color: blue
+              hide_state: true
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_4_returned}
+                confirmation:
+                  text: "Mark this return as dropped off?"
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_4_refunded, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_4_refunded
+              name: Refunded
+              icon: mdi:cash-check
+              color: green
+              hide_state: true
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_4_refunded}
+                confirmation:
+                  text: "Mark this return as refunded?"
   - title: Return 5
     path: return-5
     subview: true
@@ -1300,23 +1608,47 @@ views:
             content: >-
               **{{ states('sensor.parcels_return_slot_5') }}**<br><br>
               {% set a = (states.sensor.parcels_return_slot_5.attributes if states.sensor.parcels_return_slot_5 else {}) %}
-              **Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>
+              {% set step = a.get('step') or 1 %}**Status:** {{ a.get('status_text') or 'Initiated' }}{% if step == 2 and a.get('returned_at') %} on {{ as_datetime(a.get('returned_at')).strftime('%-d %B') }}{% endif %}{% if step == 3 and a.get('refunded_at') %} on {{ as_datetime(a.get('refunded_at')).strftime('%-d %B') }}{% endif %}<br>
+              {% if step == 1 %}**Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>{% endif %}
+              {% if step == 2 and a.get('refund_by') %}**Refund expected by:** {{ a.get('refund_by') }}<br>{% endif %}
               **Where:** {{ a.get('location') or 'unknown' }}<br>
               **Order:** {{ a.get('order') or '-' }}<br>
               **Refund:** {{ a.get('refund') or '-' }}<br>
               {% if not a.get('has_qr') and a.get('return_code_url') %}No QR picture was saved. [Show the return code]({{ a.get('return_code_url') }})<br>{% endif %}
               {% if a.get('has_qr') and a.get('return_code_url') %}[Return code page]({{ a.get('return_code_url') }})<br>{% endif %}
               {% if a.get('product_image_url') %}![]({{ a.get('product_image_url') }}){% endif %}
-          - type: tile
-            entity: button.parcels_return_slot_5_returned
-            name: Returned
-            icon: mdi:package-up
-            color: green
-            hide_state: true
-            tap_action:
-              action: perform-action
-              perform_action: button.press
-              target: {entity_id: button.parcels_return_slot_5_returned}
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_5_returned, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_5_returned
+              name: Dropped off
+              icon: mdi:package-variant-closed-check
+              color: blue
+              hide_state: true
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_5_returned}
+                confirmation:
+                  text: "Mark this return as dropped off?"
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_5_refunded, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_5_refunded
+              name: Refunded
+              icon: mdi:cash-check
+              color: green
+              hide_state: true
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_5_refunded}
+                confirmation:
+                  text: "Mark this return as refunded?"
   - title: Return 6
     path: return-6
     subview: true
@@ -1340,20 +1672,44 @@ views:
             content: >-
               **{{ states('sensor.parcels_return_slot_6') }}**<br><br>
               {% set a = (states.sensor.parcels_return_slot_6.attributes if states.sensor.parcels_return_slot_6 else {}) %}
-              **Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>
+              {% set step = a.get('step') or 1 %}**Status:** {{ a.get('status_text') or 'Initiated' }}{% if step == 2 and a.get('returned_at') %} on {{ as_datetime(a.get('returned_at')).strftime('%-d %B') }}{% endif %}{% if step == 3 and a.get('refunded_at') %} on {{ as_datetime(a.get('refunded_at')).strftime('%-d %B') }}{% endif %}<br>
+              {% if step == 1 %}**Drop off by:** {{ a.get('deadline') or 'unknown' }}{% if a.get('days_left') is number %} ({{ a.get('days_left') }} days left){% endif %}<br>{% endif %}
+              {% if step == 2 and a.get('refund_by') %}**Refund expected by:** {{ a.get('refund_by') }}<br>{% endif %}
               **Where:** {{ a.get('location') or 'unknown' }}<br>
               **Order:** {{ a.get('order') or '-' }}<br>
               **Refund:** {{ a.get('refund') or '-' }}<br>
               {% if not a.get('has_qr') and a.get('return_code_url') %}No QR picture was saved. [Show the return code]({{ a.get('return_code_url') }})<br>{% endif %}
               {% if a.get('has_qr') and a.get('return_code_url') %}[Return code page]({{ a.get('return_code_url') }})<br>{% endif %}
               {% if a.get('product_image_url') %}![]({{ a.get('product_image_url') }}){% endif %}
-          - type: tile
-            entity: button.parcels_return_slot_6_returned
-            name: Returned
-            icon: mdi:package-up
-            color: green
-            hide_state: true
-            tap_action:
-              action: perform-action
-              perform_action: button.press
-              target: {entity_id: button.parcels_return_slot_6_returned}
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_6_returned, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_6_returned
+              name: Dropped off
+              icon: mdi:package-variant-closed-check
+              color: blue
+              hide_state: true
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_6_returned}
+                confirmation:
+                  text: "Mark this return as dropped off?"
+          - type: conditional
+            conditions:
+              - {condition: state, entity: button.parcels_return_slot_6_refunded, state_not: unavailable}
+            card:
+              type: tile
+              entity: button.parcels_return_slot_6_refunded
+              name: Refunded
+              icon: mdi:cash-check
+              color: green
+              hide_state: true
+              tap_action:
+                action: perform-action
+                perform_action: button.press
+                target: {entity_id: button.parcels_return_slot_6_refunded}
+                confirmation:
+                  text: "Mark this return as refunded?"

@@ -55,17 +55,23 @@ def test_no_template_where_home_assistant_shows_it_as_text():
     assert len(emails) == 8 and all("\n- {{" in e for e in emails)
 
 
-def test_each_return_slot_has_a_tile_a_button_and_a_page_with_its_qr_code():
+def test_each_return_slot_has_a_tile_both_buttons_and_a_page_with_its_qr_code():
     views = yaml.safe_load(DASH)["views"]
     for n in range(1, 7):
         sections = [s for s in views[0]["sections"] if f"parcels_return_slot_{n}'" in str(s) or f"parcels_return_slot_{n}_returned" in str(s)]
         assert len(sections) == 1
         tiles = [c for c in _cards(sections) if c.get("type") == "tile" and c.get("entity") == f"sensor.parcels_return_slot_{n}"]
-        assert len(tiles) == 2 and {t.get("color") for t in tiles} == {"red", None}      # urgent and calm
+        assert len(tiles) == 3 and [t.get("color") for t in tiles] == ["red", None, "blue"]   # urgent, calm, dropped off
+        for key in ("returned", "refunded"):   # each button shows only while it is available, and asks first
+            b = f"button.parcels_return_slot_{n}_{key}"
+            for where in (sections, [next(v for v in views if v["path"] == f"return-{n}")]):
+                cond = [c for c in _cards(where) if c.get("type") == "conditional" and c["card"].get("entity") == b]
+                assert len(cond) == 1 and cond[0]["conditions"] == [{"condition": "state", "entity": b, "state_not": "unavailable"}]
+                assert cond[0]["card"]["tap_action"]["confirmation"]
         assert all(t["tap_action"]["navigation_path"].endswith(f"/return-{n}") for t in tiles)
         page = next(v for v in views if v["path"] == f"return-{n}")
         assert page["subview"] is True
-        assert f"image.parcels_return_slot_{n}_qr" in str(page) and f"button.parcels_return_slot_{n}_returned" in str(page)
+        assert f"image.parcels_return_slot_{n}_qr" in str(page) and f"button.parcels_return_slot_{n}_refunded" in str(page)
         assert set(re.findall(r"parcels_return_slot_(\d)", str(page))) == {str(n)}
         assert "return_code_url" in str(page)
 
