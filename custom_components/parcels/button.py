@@ -13,7 +13,7 @@ from .entity import ParcelsEntity
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
     m = entry.runtime_data
     add([b for n in range(1, SLOTS + 1) for b in (Received(m, n), FollowUp(m, n))]
-        + [ReturnReturned(m, n) for n in range(1, RETURN_SLOTS + 1)])
+        + [b for n in range(1, RETURN_SLOTS + 1) for b in (ReturnReturned(m, n), ReturnRefunded(m, n))])
 
 
 class _SlotButton(ParcelsEntity, ButtonEntity):
@@ -47,18 +47,44 @@ class FollowUp(_SlotButton):
         self.manager.follow_up(self.manager.resolve(slot=self.n))
 
 
-class ReturnReturned(ParcelsEntity, ButtonEntity):
-    """button.parcels_return_slot_N_returned: the return in slot N has been dropped off."""
-    _attr_icon = "mdi:package-up"
+class _ReturnButton(ParcelsEntity, ButtonEntity):
+    """Acts on the return in slot N while its status is one of `_statuses`."""
+    _statuses: tuple[str, ...] = ()
 
-    def __init__(self, manager, n: int) -> None:
-        super().__init__(manager, f"return_slot_{n}_returned")
+    def __init__(self, manager, n: int, kind: str, label: str) -> None:
+        super().__init__(manager, f"return_slot_{n}_{kind}")
         self.n = n
-        self._attr_name = f"Return slot {n} returned"
+        self._attr_name = f"Return slot {n} {label}"
 
     @property
     def available(self) -> bool:
-        return len(self.manager.return_rows()) >= self.n
+        rows = self.manager.return_rows()
+        return len(rows) >= self.n and rows[self.n - 1]["status"] in self._statuses
+
+
+class ReturnReturned(_ReturnButton):
+    """button.parcels_return_slot_N_returned: the return in slot N has been dropped off."""
+    _attr_icon = "mdi:package-up"
+    _statuses = ("open",)
+
+    def __init__(self, manager, n: int) -> None:
+        super().__init__(manager, n, "returned", "dropped off")
+
+    @property
+    def suggested_object_id(self) -> str:
+        return f"Return slot {self.n} returned"          # keeps the entity id button.parcels_return_slot_N_returned
 
     async def async_press(self) -> None:
         self.manager.async_returned(self.manager.resolve_return(slot=self.n))
+
+
+class ReturnRefunded(_ReturnButton):
+    """button.parcels_return_slot_N_refunded: the return in slot N has been refunded."""
+    _attr_icon = "mdi:cash-check"
+    _statuses = ("open", "returned")
+
+    def __init__(self, manager, n: int) -> None:
+        super().__init__(manager, n, "refunded", "refunded")
+
+    async def async_press(self) -> None:
+        self.manager.async_refunded(self.manager.resolve_return(slot=self.n))

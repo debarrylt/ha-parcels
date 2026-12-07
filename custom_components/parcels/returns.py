@@ -15,10 +15,12 @@ from urllib.parse import parse_qs, urlparse
 from .parser import _original_date, _original_sender
 from .rules import Rules
 
-KEEP_DONE = timedelta(days=7)        # returned / refunded returns stay this long
-KEEP_PENDING = timedelta(days=60)     # a refund with no return yet waits this long for its request
+KEEP_DONE = timedelta(days=7)        # refunded returns are kept this long
+KEEP_PENDING = timedelta(days=60)     # a refund with no return yet, or a dropped-off return with no refund yet, waits this long
 URGENT_DAYS = 14                      # open and less than this many days to the deadline = urgent
+SHOW_REFUNDED = timedelta(days=2)     # a refunded return stays in the list this long
 OPEN, RETURNED, REFUNDED = "open", "returned", "refunded"
+STEPS = {OPEN: (1, "Initiated"), RETURNED: (2, "Dropped off"), REFUNDED: (3, "Refunded")}
 
 
 def _iso(d: datetime | date | None) -> str | None:
@@ -42,16 +44,16 @@ def _item_from_subject(patterns, subject: str) -> str | None:
     return _clean_item(_first(patterns, subject.strip()))
 
 
-def _deadline(rules: Rules, text: str, sent_at: datetime) -> str | None:
-    """The deadline names no year: take the one that puts it between a week before the email and 200 days after."""
+def _month_day(rules: Rules, patterns, text: str, sent_at: datetime) -> str | None:
+    """A date naming no year: take the year that puts it between a week before the email and 200 days after."""
     months = [m[:3].lower() for m in rules.months]
     sent = sent_at.date()
-    for rx in rules.returns.deadline:
+    for rx in patterns:
         m = rx.search(text)
         if not m or m.group("month")[:3].lower() not in months:
             continue
         month, day = months.index(m.group("month")[:3].lower()) + 1, int(m.group("day"))
-        for year in (sent.year, sent.year + 1):
+        for year in (sent.year - 1, sent.year, sent.year + 1):
             try:
                 d = date(year, month, day)
             except ValueError:          # 29 February: try the next year
@@ -59,6 +61,10 @@ def _deadline(rules: Rules, text: str, sent_at: datetime) -> str | None:
             if sent - timedelta(days=7) <= d <= sent + timedelta(days=200):
                 return d.isoformat()
     return None
+
+
+def _deadline(rules: Rules, text: str, sent_at: datetime) -> str | None:
+    return _month_day(rules, rules.returns.deadline, text, sent_at)
 
 
 def _unwrap(url: str) -> str:
@@ -85,7 +91,8 @@ def _unwrapped_lines(text: str) -> str:
 def parse_return(subject: str, sender: str, text: str, links: list[tuple[str, str]], images: list[str],
                  sent_at: datetime, rules: Rules) -> dict[str, Any] | None:
     """A request {"kind": "request", order, asin, item, deadline, location, refund, qr_url, product_image_url,
-    return_code_url}, a refund {"kind": "refund", order, asin, item, refund} or None (not a return email)."""
+    return_code_url}, a drop-off {"kind": "dropoff", order, asin, item, refund, refund_by (+ product_image_url,
+    return_code_url)}, a refund {"kind": "refund", order, asin, item, refund} or None (not a return email)."""
     rr = rules.returns
     subject = rules.forward_prefix.sub("", subject or "", count=1)
     if not any(s in (sender or "").lower() for s in rr.senders):
@@ -95,9 +102,10 @@ def parse_return(subject: str, sender: str, text: str, links: list[tuple[str, st
             return None
         subject = fwd_subject or subject
         sent_at = _original_date(text or "", sent_at) or sent_at
-    is_request = any(rx.search(subject.strip()) for rx in rr.request_subject)
-    is_refund = not is_request and any(rx.search(subject.strip()) for rx in rr.refund_subject)
-    if not (is_request or is_refund):
+    is_dropoff = any(rx.search(subject.strip()) for rx in rr.dropoff_subject)
+    is_request = not is_dropoff and any(rx.search(subject.strip()) for rx in rr.request_subject)
+    is_refund = not (is_dropoff or is_request) and any(rx.search(subject.strip()) for rx in rr.refund_subject)
+    if not (is_dropoff or is_request or is_refund):
         return None
     order = _first(rr.order, text) or _first(rr.order, subject)
     links = [(_unwrap(u), label) for u, label in links]
@@ -110,10 +118,18 @@ def parse_return(subject: str, sender: str, text: str, links: list[tuple[str, st
             if label and label.strip():
                 link_text = _clean_item(label.strip())
                 break
-    item = _item_from_subject(rr.request_subject if is_request else rr.refund_subject, subject) or link_text
+    item = _item_from_subject(rr.dropoff_subject if is_dropoff else rr.request_subject if is_request else rr.refund_subject,
+                              subject) or link_text
     refund = _first(rr.refund_amount, text)
     if refund:
         refund = re.sub(r"\s+", "", refund) if refund[0] in "£$€" else refund
+    if is_dropoff:
+        if not order:
+            return None
+        return {"kind": "dropoff", "order": order, "asin": asin, "item": item, "refund": refund,
+                "refund_by": _month_day(rules, rr.refund_by, text, sent_at),
+                "product_image_url": next((u for u in images if any(rx.search(u) for rx in rr.product_image)), None),
+                "return_code_url": next((u for rx in rr.return_code_link for u, _ in links if rx.search(u)), None)}
     if is_refund:
         return {"kind": "refund", "order": order, "asin": asin, "item": item, "refund": refund}
     if not order:
@@ -154,7 +170,7 @@ def new_return(now: datetime) -> dict[str, Any]:
     return {"id": secrets.token_hex(4), "merchant": "Amazon", "item": None, "order": None, "asin": None,
             "deadline": None, "location": None, "refund": None, "qr_url": None, "product_image_url": None,
             "return_code_url": None, "qr_file": None, "status": OPEN, "created": _iso(now), "updated": _iso(now),
-            "returned_at": None, "refunded_at": None, "emails": []}
+            "returned_at": None, "refunded_at": None, "refund_by": None, "emails": []}
 
 
 def _same(r: dict, parsed: dict) -> bool:
@@ -165,9 +181,25 @@ def _same(r: dict, parsed: dict) -> bool:
     return r.get("item") == parsed.get("item")
 
 
+def _take_pending(pending: dict, r: dict) -> dict | None:
+    """Remove and return a refund that arrived before the return (same order, compatible item)."""
+    early = next((k for k, v in pending.items() if v["order"] == r["order"]
+                  and (v["asin"] == r.get("asin") or not (v["asin"] and r.get("asin")))), None)
+    return pending.pop(early) if early else None
+
+
+def _match(rets: dict, parsed: dict, refunded: bool) -> dict | None:
+    """The return of the parsed email's order: the same item (asin) first, else the only one with that order."""
+    live = [r for r in rets.values() if (r["status"] == REFUNDED) == refunded and r.get("order") == parsed.get("order")]
+    match = next((r for r in live if parsed.get("asin") and r.get("asin") == parsed["asin"]), None)
+    if match is None and len(live) == 1 and not (parsed.get("asin") and live[0].get("asin") and parsed["asin"] != live[0]["asin"]):
+        match = live[0]
+    return match
+
+
 def apply_return(store: dict[str, Any], parsed: dict[str, Any], email_key: str, now: datetime) -> list[tuple[str, dict]]:
-    """Apply one parsed email. Returns events [(return_new | return_refunded, return)]. The return an email created
-    or updated is `store["returns"][...]` with `email_key` in its emails (see `find_by_email`)."""
+    """Apply one parsed email. Returns events [(return_new | return_returned | return_refunded, return)]. The return an
+    email created or updated is `store["returns"][...]` with `email_key` in its emails (see `find_by_email`)."""
     rets = store.setdefault("returns", {})
     if any(email_key in r["emails"] for r in rets.values()):
         return []                                       # this email was applied already
@@ -191,17 +223,34 @@ def apply_return(store: dict[str, Any], parsed: dict[str, Any], email_key: str, 
         if not created:
             return []
         # a refund that arrived first (or was read first): the return is refunded at once, only return_refunded fires
-        early = next((k for k, v in pending.items() if v["order"] == r["order"]
-                      and (v["asin"] == r.get("asin") or not (v["asin"] and r.get("asin")))), None)
-        if early:
-            v = pending.pop(early)
+        v = _take_pending(pending, r)
+        if v:
             r.update(status=REFUNDED, refunded_at=v["at"], refund=v.get("refund") or r.get("refund"))
             return [("return_refunded", r)]
         return [("return_new", r)]
-    live = [r for r in rets.values() if r["status"] != REFUNDED and r.get("order") == parsed.get("order")]
-    match = next((r for r in live if parsed.get("asin") and r.get("asin") == parsed["asin"]), None)
-    if match is None and len(live) == 1 and not (parsed.get("asin") and live[0].get("asin") and parsed["asin"] != live[0]["asin"]):
-        match = live[0]
+    if parsed["kind"] == "dropoff":
+        r = _match(rets, parsed, False) or _match(rets, parsed, True)
+        created = r is None
+        if created:
+            r = new_return(now)
+            rets[r["id"]] = r
+        if r["status"] == REFUNDED:                 # the refund came first: only keep the email
+            r["emails"].append(email_key)
+            return []
+        for k in ("item", "order", "asin", "refund", "refund_by", "product_image_url", "return_code_url"):
+            if parsed.get(k) and not r.get(k):
+                r[k] = parsed[k]
+        r["emails"].append(email_key)
+        r["updated"] = _iso(now)
+        if not created and r["status"] != OPEN:
+            return []
+        r.update(status=RETURNED, returned_at=_iso(now))
+        v = _take_pending(pending, r) if created else None
+        if v:
+            r.update(status=REFUNDED, refunded_at=v["at"], refund=v.get("refund") or r.get("refund"))
+            return [("return_refunded", r)]
+        return [("return_returned", r)]
+    match = _match(rets, parsed, False)
     if match is None:
         if parsed.get("order"):          # keep it: the request email may be read later
             pending[f"{parsed['order']}|{parsed.get('asin') or ''}"] = {
@@ -226,6 +275,16 @@ def mark_returned(store: dict[str, Any], rid: str, now: datetime) -> list[tuple[
     return [("return_returned", r)]
 
 
+def mark_refunded(store: dict[str, Any], rid: str, now: datetime) -> list[tuple[str, dict]]:
+    r = returns_of(store).get(rid)
+    if r is None:
+        raise KeyError(rid)
+    if r["status"] == REFUNDED:
+        return []
+    r.update(status=REFUNDED, refunded_at=_iso(now), updated=_iso(now))
+    return [("return_refunded", r)]
+
+
 def days_left(ret: dict, today: date) -> int | None:
     return (date.fromisoformat(ret["deadline"]) - today).days if ret.get("deadline") else None
 
@@ -241,20 +300,39 @@ def open_returns(store: dict[str, Any], today: date) -> list[dict]:
                   key=lambda r: (r.get("deadline") or "9999-12-31", r["created"]))
 
 
+def _at(r: dict, key: str) -> datetime:
+    return datetime.fromisoformat(r.get(key) or r["updated"])
+
+
+def listed_returns(store: dict[str, Any], now: datetime) -> list[dict]:
+    """The list: open (soonest deadline first), dropped off (oldest first), then refunded less than SHOW_REFUNDED ago
+    (most recent first)."""
+    rets = list(returns_of(store).values())
+    opened = sorted((r for r in rets if r["status"] == OPEN), key=lambda r: (r.get("deadline") or "9999-12-31", r["created"]))
+    dropped = sorted((r for r in rets if r["status"] == RETURNED), key=lambda r: _at(r, "returned_at"))
+    done = sorted((r for r in rets if r["status"] == REFUNDED and now - _at(r, "refunded_at") < SHOW_REFUNDED),
+                  key=lambda r: _at(r, "refunded_at"), reverse=True)
+    return opened + dropped + done
+
+
 def view(ret: dict, today: date) -> dict[str, Any]:
     left = days_left(ret, today)
+    step, text = STEPS.get(ret["status"], (1, "Initiated"))
     return {"id": ret["id"], "item": ret["item"], "merchant": ret["merchant"], "order": ret["order"],
             "deadline": ret["deadline"], "days_left": left, "urgent": urgent(ret, today), "location": ret["location"],
             "refund": ret["refund"], "product_image_url": ret["product_image_url"],
-            "return_code_url": ret["return_code_url"], "has_qr": bool(ret.get("qr_file")), "status": ret["status"]}
+            "return_code_url": ret["return_code_url"], "has_qr": bool(ret.get("qr_file")), "status": ret["status"],
+            "step": step, "status_text": text, "returned_at": ret.get("returned_at"),
+            "refunded_at": ret.get("refunded_at"), "refund_by": ret.get("refund_by")}
 
 
 def purge(store: dict[str, Any], now: datetime) -> list[dict]:
-    """Drop returned / refunded returns older than KEEP_DONE. Returns the removed ones (their QR files go too)."""
+    """Drop refunded returns older than KEEP_DONE and dropped-off ones still unrefunded after KEEP_PENDING.
+    Returns the removed ones (their QR files go too)."""
     rets = returns_of(store)
-    gone = [r for r in rets.values() if r["status"] != OPEN
-            and now - datetime.fromisoformat(r.get("refunded_at") if r["status"] == REFUNDED and r.get("refunded_at")
-                                             else r.get("returned_at") or r["updated"]) > KEEP_DONE]
+    gone = [r for r in rets.values()
+            if (r["status"] == REFUNDED and now - _at(r, "refunded_at") > KEEP_DONE)
+            or (r["status"] == RETURNED and now - _at(r, "returned_at") > KEEP_PENDING)]
     for r in gone:
         del rets[r["id"]]
     return gone

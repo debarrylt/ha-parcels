@@ -975,9 +975,9 @@ class ParcelsManager:
 
     # ---------------------------------------------------------------- returns
     def return_rows(self) -> list[dict]:
-        """Open returns (soonest deadline first) as dashboard rows; the first RETURN_SLOTS fill the slots."""
-        today = dt_util.now().date()
-        return [returns.view(r, today) for r in returns.open_returns(self.data, today)]
+        """The returns list as dashboard rows (open, dropped off, recently refunded); the first RETURN_SLOTS fill the slots."""
+        now = dt_util.now()
+        return [returns.view(r, now.date()) for r in returns.listed_returns(self.data, now)]
 
     def resolve_return(self, return_id: str | None = None, slot: int | None = None) -> dict:
         rets = returns.returns_of(self.data)
@@ -993,6 +993,10 @@ class ParcelsManager:
         self._fire_returns(returns.mark_returned(self.data, r["id"], dt_util.now()))
         self._changed()
 
+    def async_refunded(self, r: dict) -> None:
+        self._fire_returns(returns.mark_refunded(self.data, r["id"], dt_util.now()))
+        self._changed()
+
     async def async_qr_bytes(self, r: dict) -> bytes | None:
         if not r.get("qr_file"):
             return None
@@ -1005,11 +1009,18 @@ class ParcelsManager:
                 return None
         return await self.hass.async_add_executor_job(read)
 
+    @staticmethod
+    def _dropped_off_line(r: dict) -> str:
+        if r.get("refund_by"):
+            d = date.fromisoformat(r["refund_by"])
+            return f"Dropped off, refund by {d:%a} {d.day} {d:%b}"
+        return "Dropped off"
+
     def _fire_returns(self, events: list[tuple[str, dict]]) -> None:
         for kind, r in events:
             line = {"return_new": f"Drop off by {r['deadline']}" if r.get("deadline") else "Return requested",
                     "return_refunded": f"Refund {r['refund']}" if r.get("refund") else "Refunded",
-                    "return_returned": "Marked as returned"}[kind]
+                    "return_returned": self._dropped_off_line(r)}[kind]
             self.hass.bus.async_fire(EVENT, {"kind": kind, "return_id": r["id"], "title": r.get("item"), "line": line,
                                              "order": r.get("order"), "deadline": r.get("deadline"),
                                              "refund": r.get("refund"), "status": r["status"]})

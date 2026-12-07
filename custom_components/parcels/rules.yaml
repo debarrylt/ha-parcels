@@ -340,6 +340,9 @@ postcode: ['\b([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b']
 #   senders          Plain text; an email whose From contains one of them is looked at.
 #   request_subject  Subject of the return request. Group 1 (optional) = the item name.
 #   refund_subject   Subject of the refund email. Group 1 (optional) = the item name.
+#   dropoff_subject  Subject of the drop-off confirmation email (the parcel was handed in). Group 1 (optional) = the item name.
+#   refund_by        "Refund will be issued by <date>" in the drop-off email. Needs the named groups (?P<day>..) and
+#                    (?P<month>..); the year is worked out like the deadline's.
 #   deadline         "Drop off by <date>". Needs the named groups (?P<day>..) and (?P<month>..); the year is the
 #                    email's year (the next one when that date would be long past).
 #   location         Where to drop it off. Group 1 = the text.
@@ -359,6 +362,8 @@ returns:
   # "Your return summary" (newer template) has no item in the subject: the item comes from the product link's text.
   request_subject: ['^(?:(?:fwd?|re):\s*)?Your return of\s+(.+)', '^(?:(?:fwd?|re):\s*)?Your return summary\s*$']
   refund_subject: ['^(?:(?:fwd?|re):\s*)?Your refund(?:\s+for\s+(.+))?']
+  dropoff_subject: ['^(?:(?:fwd?|re):\s*)?Your return drop-off confirmation(?:\s+for\s+(.+))?']
+  refund_by: ['Refund will be issued by\s+(?P<month>[A-Za-z]{3,9})\.?\s+(?P<day>\d{1,2})\b']
   deadline:
     - 'Drop off your return by\s+(?P<month>[A-Za-z]{3,9})\.?\s+(?P<day>\d{1,2})\b'
     - 'Drop off by:?\s*(?:[A-Za-z]{3,9},?\s+)?(?P<day>\d{1,2})(?:st|nd|rd|th)?\s+(?P<month>[A-Za-z]{3,9})\b'

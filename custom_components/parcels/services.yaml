@@ -13,6 +13,10 @@ returned:
   fields:
     return_id: {example: "a1b2c3d4", selector: {text: {}}}
     slot: {example: 1, selector: {number: {min: 1, max: 99, mode: box}}}
+refunded:
+  fields:
+    return_id: {example: "a1b2c3d4", selector: {text: {}}}
+    slot: {example: 1, selector: {number: {min: 1, max: 99, mode: box}}}
 set_return_qr:
   fields:
     return_id: {example: "a1b2c3d4", selector: {text: {}}}

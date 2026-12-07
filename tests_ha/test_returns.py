@@ -61,6 +61,8 @@ async def test_entities_button_service_and_todo(hass, hass_client):
 
     s = hass.states.get("sensor.parcels_returns")
     assert s.state == "2" and s.attributes["urgent_count"] == 1
+    assert s.attributes["to_drop_off"] == 2 and s.attributes["awaiting_refund"] == 0
+    assert s.attributes["returns"][0]["status_text"] == "Initiated" and s.attributes["returns"][0]["step"] == 1
     assert [r["item"] for r in s.attributes["returns"]] == ["Blue Widget", "Green Gizmo"]
     s1, s2, s3 = (hass.states.get(f"sensor.parcels_return_slot_{n}") for n in (1, 2, 3))
     assert s1.state == "Blue Widget" and s2.state == "Green Gizmo" and s3.state == "none"
@@ -87,24 +89,61 @@ async def test_entities_button_service_and_todo(hass, hass_client):
     assert first["summary"] == "Blue Widget" and first["due"] == _in(5)
     assert first["description"] == f"Order {ORDER} · drop off at Post Office Testville, TE1 1ST · refund £12.99"
 
-    # ticking the to-do item = returned
+    # ticking the to-do item = dropped off: it stays in the list (step 2) but leaves the to-do list
     await hass.services.async_call("todo", "update_item", {"entity_id": "todo.parcels_returns", "item": first["uid"],
                                                             "status": "completed"}, blocking=True)
     await hass.async_block_till_done()
-    assert soon["status"] == "returned" and hass.states.get("sensor.parcels_returns").state == "1"
-    assert hass.states.get("sensor.parcels_return_slot_1").state == "Green Gizmo"
+    assert soon["status"] == "returned" and hass.states.get("sensor.parcels_returns").state == "2"
+    assert hass.states.get("todo.parcels_returns").state == "1"
     assert [e["kind"] for e in events] == ["return_returned"] and events[0]["title"] == "Blue Widget"
+    assert events[0]["line"] == "Dropped off"
+    # open first, then dropped off
+    assert hass.states.get("sensor.parcels_return_slot_1").state == "Green Gizmo"
+    s2 = hass.states.get("sensor.parcels_return_slot_2")
+    assert s2.state == "Blue Widget" and s2.attributes["step"] == 2 and s2.attributes["status_text"] == "Dropped off"
+    assert s2.attributes["returned_at"]
+    assert hass.states.get("sensor.parcels_returns").attributes["awaiting_refund"] == 1
 
-    # the button and the service
+    # the buttons: availability follows the status of the return in the slot
+    assert hass.states.get("button.parcels_return_slot_1_returned").state != "unavailable"
+    assert hass.states.get("button.parcels_return_slot_1_refunded").state != "unavailable"
+    assert hass.states.get("button.parcels_return_slot_2_returned").state == "unavailable"     # already dropped off
+    assert hass.states.get("button.parcels_return_slot_2_refunded").state != "unavailable"
+    assert hass.states.get("button.parcels_return_slot_3_returned").state == "unavailable"     # empty slot
+    assert hass.states.get("button.parcels_return_slot_3_refunded").state == "unavailable"
+    assert hass.states.get("button.parcels_return_slot_1_returned").attributes["friendly_name"].endswith("Return slot 1 dropped off")
     await hass.services.async_call("button", "press", {"entity_id": "button.parcels_return_slot_1_returned"}, blocking=True)
     await hass.async_block_till_done()
-    assert late["status"] == "returned" and hass.states.get("sensor.parcels_return_slot_1").state == "none"
+    assert late["status"] == "returned" and hass.states.get("sensor.parcels_returns").state == "2"
     assert hass.states.get("button.parcels_return_slot_1_returned").state == "unavailable"
+    await hass.services.async_call("button", "press", {"entity_id": "button.parcels_return_slot_1_refunded"}, blocking=True)
+    await hass.async_block_till_done()
+    # dropped off, oldest first: Blue Widget was in slot 1, so it is the one refunded
+    assert soon["status"] == "refunded" and soon["refunded_at"] and late["status"] == "returned"
+    assert [e["kind"] for e in events][-1] == "return_refunded"
+    # refunded ones come last; the list keeps it for two days
+    assert hass.states.get("sensor.parcels_return_slot_1").state == "Green Gizmo"
+    assert hass.states.get("sensor.parcels_return_slot_2").state == "Blue Widget"
+    assert hass.states.get("sensor.parcels_return_slot_2").attributes["step"] == 3
+    assert hass.states.get("button.parcels_return_slot_2_refunded").state == "unavailable"
+    soon["refunded_at"] = (dt_util.now() - timedelta(days=3)).isoformat()
+    m._changed()
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.parcels_returns").state == "1"
+
+    # the services
     again = _add_return(m, "Red Gadget", _in(20))
     await hass.services.async_call(DOMAIN, "returned", {"slot": 1}, blocking=True)
     assert again["status"] == "returned"
+    other = _add_return(m, "Purple Gizmo", _in(25))
+    await hass.services.async_call(DOMAIN, "refunded", {"return_id": other["id"]}, blocking=True)
+    assert other["status"] == "refunded"
+    await hass.services.async_call(DOMAIN, "refunded", {"slot": 1}, blocking=True)      # the oldest dropped off
+    assert late["status"] == "refunded" and again["status"] == "returned"
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(DOMAIN, "returned", {"return_id": "nope"}, blocking=True)
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(DOMAIN, "refunded", {"return_id": "nope"}, blocking=True)
 
 
 def _email(subject, text, images=(), links=(), key="<r1@example.com>", uid=1):
@@ -146,7 +185,8 @@ async def test_return_email_in_a_scan_creates_the_return_and_saves_the_qr(hass, 
         await m.async_scan()
     await hass.async_block_till_done()
     assert r["status"] == "refunded" and [e["kind"] for e in events] == ["return_new", "return_refunded"]
-    assert hass.states.get("sensor.parcels_returns").state == "0"
+    assert hass.states.get("sensor.parcels_returns").state == "1"          # refunded: shown for 2 days
+    assert hass.states.get("sensor.parcels_return_slot_1").attributes["step"] == 3
     r["refunded_at"] = (dt_util.now() - timedelta(days=8)).isoformat()
     m._housekeeping()
     await hass.async_block_till_done()
@@ -298,7 +338,7 @@ async def test_set_return_qr_png_and_jpeg(hass, hass_client, tmp_path):
     assert resp.status == 200 and resp.content_type == "image/jpeg" and await resp.read() == JPEG
 
     m._housekeeping()                          # the purge deletes the .jpg too
-    r.update(status="returned", returned_at=(dt_util.now() - timedelta(days=8)).isoformat())
+    r.update(status="refunded", refunded_at=(dt_util.now() - timedelta(days=8)).isoformat())
     m._housekeeping()
     await hass.async_block_till_done()
     assert not m.data["returns"] and not os.path.exists(hass.config.path(".storage", "parcels_returns", f"{r['id']}.jpg"))
@@ -392,3 +432,28 @@ async def test_stored_returns_without_photo_are_looked_up_once(hass, aioclient_m
         await m.async_scan()
     assert old["product_image_url"] == MAIN and done["product_image_url"] is None and gone["product_image_url"] is None
     assert aioclient_mock.call_count == 1
+
+
+DROPOFF_TEXT = (f"Hello Sam, Dropoff confirmed. Your return is in-transit. Refund will be issued by {(dt_util.now() + timedelta(days=1)):%b} "
+                f"{(dt_util.now() + timedelta(days=1)).day}. Your refund will be issued after drop-off.\n"
+                f"Order #{ORDER}\nRefund subtotal £12.99\nTotal estimated refund: £12.99^\n")
+
+
+async def test_dropoff_email_in_a_scan_moves_the_return_to_dropped_off(hass):
+    entry, m = await _setup(hass)
+    r = _add_return(m, "Blue Widget", _in(5))
+    m._changed()
+    await hass.async_block_till_done()
+    events = []
+    hass.bus.async_listen("parcels_update", lambda e: events.append(e.data))
+    mail = _email("Your return drop-off confirmation", DROPOFF_TEXT, [],
+                  [("https://www.amazon.co.uk/gp/product/B0TEST0001?ref_=x", "Blue Widget")], key="<d1@example.com>")
+    with patch(FETCH_NEW, AsyncMock(return_value=[mail])), patch(MARK_SEEN, AsyncMock()):
+        await m.async_scan()
+        await m.async_scan()
+    await hass.async_block_till_done()
+    assert r["status"] == "returned" and r["refund_by"] == (dt_util.now().date() + timedelta(days=1)).isoformat()
+    assert m.data["emails"]["<d1@example.com>"]["stage"] == "return"
+    assert [e["kind"] for e in events] == ["return_returned"] and events[0]["line"].startswith("Dropped off, refund by ")
+    s = hass.states.get("sensor.parcels_return_slot_1")
+    assert s.attributes["step"] == 2 and s.attributes["refund_by"] == r["refund_by"]

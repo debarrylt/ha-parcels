@@ -222,11 +222,12 @@ One service device, "Parcels":
 | `text.parcels_slot_N_tracking` | Type the tracking number of the parcel in slot N. Available only while it has none. |
 | `binary_sensor.parcels_ai_online` | The configured AI answers (AI Task entity available, or Ollama reachable with the model). Always off in rules-only mode. Attribute `pending_emails`. |
 | `button.parcels_slot_N_received` / `_follow_up` | Act on whichever parcel is currently in slot N (available while the slot is filled). |
-| `sensor.parcels_returns` | Number of open [returns](#returns). Attributes: `returns` (list of `id`, `item`, `deadline`, `days_left`, `urgent`) and `urgent_count`. |
-| `sensor.parcels_return_slot_1` ... `_6` | One open return each, soonest deadline first. State is the item or `none`. Attributes: `id`, `item`, `merchant`, `order`, `deadline`, `days_left`, `urgent`, `location`, `refund`, `product_image_url`, `return_code_url`, `has_qr`, `status`. |
-| `button.parcels_return_slot_N_returned` | Mark the return in slot N as dropped off. |
+| `sensor.parcels_returns` | Number of returns in the list (see [Returns](#returns)). Attributes: `returns` (list of `id`, `item`, `deadline`, `days_left`, `urgent`, `status_text`, `step`), `urgent_count`, `to_drop_off` (open) and `awaiting_refund` (dropped off). |
+| `sensor.parcels_return_slot_1` ... `_6` | One return each, in list order. State is the item or `none`. Attributes: `id`, `item`, `merchant`, `order`, `deadline`, `days_left`, `urgent`, `location`, `refund`, `product_image_url`, `return_code_url`, `has_qr`, `status` (`open`, `returned` or `refunded`), `step` (1-3), `status_text` (Initiated / Dropped off / Refunded), `returned_at`, `refunded_at`, `refund_by`. |
+| `button.parcels_return_slot_N_returned` | "Return slot N dropped off": mark the return in slot N as dropped off (available while it is open). |
+| `button.parcels_return_slot_N_refunded` | "Return slot N refunded": mark the return in slot N as refunded (available while it is open or dropped off). |
 | `image.parcels_return_slot_N_qr` | The QR code picture of the return in slot N (unavailable when the slot is empty or no picture was saved). |
-| `todo.parcels_returns` | Open returns with their deadline as due date. Ticking an item = returned. |
+| `todo.parcels_returns` | Returns still to drop off (open only), with their deadline as due date. Ticking an item = dropped off. |
 
 Entity IDs follow the names above for a default setup.
 
@@ -236,7 +237,8 @@ Entity IDs follow the names above for a default setup.
 |---|---|---|
 | `parcels.received` | `parcel_id` or `slot`, `received` (default true) | Confirm reception (false = undo). Archives the parcel in 17TRACK. |
 | `parcels.follow_up` | `parcel_id` or `slot`, `flag`, `reason` | Flag or unflag; omit `flag` to toggle. |
-| `parcels.returned` | `return_id` or `slot` | Mark a return as dropped off (the refund email closes it later). |
+| `parcels.returned` | `return_id` or `slot` | Mark a return as dropped off (step 2; the refund email closes it later). |
+| `parcels.refunded` | `return_id` or `slot` | Mark a return as refunded (step 3), when the refund email was missed. |
 | `parcels.set_return_qr` | `return_id` or `slot`, `path` | Use a picture file (PNG or JPEG, at most 2 MB, in a folder allowed by `allowlist_external_dirs`) as the return's QR code. See [Returns](#returns). |
 | `parcels.merge` | `parcel_id`, `into` | Merge a duplicate into another parcel. |
 | `parcels.remove` | `parcel_id` or `slot` | Delete a parcel (wrong match, spam). |
@@ -298,16 +300,23 @@ Parcels also follows what you send back. Out of the box it reads Amazon UK's ret
   and the example dashboard shows its return icon instead.
 - If the QR link had expired before Parcels read the email (no picture was saved), save the code's picture and call
   `parcels.set_return_qr` with `slot` (or `return_id`) and its `path`; `image.parcels_return_slot_N_qr` then shows it.
-- Open returns fill `sensor.parcels_return_slot_1` ... `_6`, soonest deadline first. A return is **urgent** while it is open and
-  less than 14 days remain (`urgent`, `days_left`, and `urgent_count` on `sensor.parcels_returns`).
-- Press `button.parcels_return_slot_N_returned` (or call `parcels.returned`, or tick the item in `todo.parcels_returns`) once you
-  have dropped it off. It then leaves the slots.
+- A return goes through three steps: **Initiated** (`status` `open`, step 1: the request email), **Dropped off** (`returned`, step 2) and
+  **Refunded** (`refunded`, step 3). Status only moves forward from emails.
+- The list (`sensor.parcels_return_slot_1` ... `_6`, `sensor.parcels_returns`) holds the open returns (soonest deadline first), then the dropped-off
+  ones (oldest first), then the ones refunded less than 2 days ago (most recent first). A return is **urgent** while it is open and
+  less than 14 days remain (`urgent`, `days_left`, and `urgent_count` on `sensor.parcels_returns`). `sensor.parcels_returns` also has
+  `to_drop_off` (open) and `awaiting_refund` (dropped off).
+- The **drop-off confirmation** email ("Your return drop-off confirmation ...") moves the return to Dropped off and reads the date in
+  "Refund will be issued by Dec 8" as `refund_by`. If the request email was missed, it creates the return directly as dropped off.
+- By hand: press `button.parcels_return_slot_N_returned` ("dropped off", only while the return is open) or call `parcels.returned`, or
+  tick the item in `todo.parcels_returns` (which lists only the returns still to drop off). Press `button.parcels_return_slot_N_refunded`
+  or call `parcels.refunded` to mark it refunded yourself (from open or dropped off).
 - The **refund** email ("Your refund for ...") closes the return automatically (matched by order number and item, or by order
   number alone when only one return has it). A refund for something that has no return request (for instance a parcel the carrier
   sent back) is ignored. A refund read before its request (for instance when old mail is read in another order) waits up to 60 days; when the
   request arrives the return is refunded at once and only `return_refunded` fires (no `return_new`). A resent request email never
   creates a second return.
-- Returned and refunded returns disappear after 7 days.
+- Refunded returns disappear after 7 days; dropped-off returns wait for their refund and go after 60 days.
 - The first time Parcels runs with this feature it reads the last 90 days of mail from the return senders, so existing returns
   appear (their QR links have expired by then; the return code link works). Nothing is marked as read.
 
@@ -318,7 +327,7 @@ shows the QR code.
 
 Everything the parser recognises is in the `returns:` section of `rules.yaml`: the sender addresses, the subjects of the request
 and refund emails, the deadline, location, order number and refund amount patterns, and the patterns that pick the QR code picture,
-the product picture and the product and return code links out of the email. As for the other sections, put your additions in
+the product picture and the product and return code links out of the email. `dropoff_subject` is the subject of the drop-off confirmation and `refund_by` the "refund will be issued by" date in it (named groups `day` and `month`, like `deadline`). As for the other sections, put your additions in
 `parcels_rules.yaml` (lists are appended to the defaults) and run `parcels.reload_rules`:
 
 ```yaml

@@ -135,3 +135,12 @@ def test_product_page_rules(tmp_path):
             load(tmp_path, f"returns:\n  product_page: ['{bad}']\n")
     with pytest.raises(R.RulesError, match=r"entry 'product_page_image'.*bad regex"):
         load(tmp_path, "returns:\n  product_page_image: ['(']\n")
+
+
+def test_return_dropoff_rules_compile_and_can_be_extended(tmp_path):
+    r = load(tmp_path, "returns:\n  dropoff_subject: ['^Depot confirme']\n  refund_by: ['Rembours.. avant le (?P<day>\\d+) (?P<month>\\w+)']\n")
+    assert len(r.returns.dropoff_subject) == 2 and len(r.returns.refund_by) == 2
+    assert r.returns.dropoff_subject[0].search("Your return drop-off confirmation for Widget").group(1) == "Widget"
+    assert r.returns.refund_by[0].search("Refund will be issued by Dec 8").group("day") == "8"
+    with pytest.raises(R.RulesError, match=r"section 'returns', entry 'refund_by'"):
+        load(tmp_path, "returns:\n  refund_by: ['(']\n")

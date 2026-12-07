@@ -158,17 +158,17 @@ def test_open_returns_sorted_by_deadline():
     assert [r["item"] for r in R.open_returns(store, date(2026, 11, 26))] == ["Item 1", "Item 0", "Item 2"]
 
 
-def test_purge_after_seven_days():
-    store, _ = _store_with_request()
-    rid = next(iter(store["returns"]))
-    R.mark_returned(store, rid, t(11, 27))
-    assert R.purge(store, t(12, 3)) == []
-    assert [r["id"] for r in R.purge(store, t(12, 4, 2026) + timedelta(hours=1))] == [rid] and not store["returns"]
+def test_purge_refunded_after_seven_days_returned_after_sixty():
     store, _ = _store_with_request()
     R.apply_return(store, refund(), "<ref>", t(12, 1))
     assert R.purge(store, t(12, 7)) == [] and len(R.purge(store, t(12, 9))) == 1
     store, _ = _store_with_request()
     assert R.purge(store, t(12, 30)) == []                           # open returns stay
+    rid = next(iter(store["returns"]))
+    R.mark_returned(store, rid, t(11, 27))
+    assert R.purge(store, t(12, 7)) == []                            # 10 days: it waits for its refund
+    assert R.purge(store, t(11, 27) + timedelta(days=60)) == []
+    assert [r["id"] for r in R.purge(store, t(11, 27) + timedelta(days=61))] == [rid] and not store["returns"]
 
 
 def test_mail_images_from_a_multipart_email():
@@ -356,3 +356,166 @@ def test_photo_from_the_product_page_must_be_a_product_image():
     evil = '<img id="landingImage" data-old-hires="https://evil.example/images/I/x.jpg" src="http://m.media-amazon.com/images/I/y.jpg">'
     assert R.image_from_product_page(P.rules(), evil) is None
     assert R.image_from_product_page(P.rules(), '"hiRes":"https://m.media-amazon.com/images/G/01/placeholder.jpg"') is None
+
+
+# ------------------------------------------------------------ three steps: drop-off confirmation
+DROPOFF_BODY = f"""Hello Sam, Dropoff confirmed. Your return is in-transit. Refund will be issued by Dec 8. Your refund will be issued after drop-off.
+Refund invoice ( https://www.amazon.co.uk/spr/returns/prep?contractId=c1&rmaId=ABC123RRMA&orderId={ORDER}&x=1 )
+
+Return Summary
+
+Order #{ORDER}
+
+Refund subtotal £13.99
+Postage: £0.00
+Total estimated refund: £13.99^
+
+Item returned: 1
+
+ (https://www.amazon.co.uk/gp/product/B0TEST0001?ref_=E_ReturnDropOffReceived_Asin_Img)
+
+Acme Widget Holder Large... ( https://www.amazon.co.uk/gp/product/B0TEST0001?ref_=E_ReturnDropOffReceived_Asin_Title )
+Quantity: 1 Reason for return: No reason given
+"""
+DROPOFF_SUBJECT = "Your return drop-off confirmation for Acme Widget Holder Large...."
+
+
+def dropoff(subject=DROPOFF_SUBJECT, text=DROPOFF_BODY, sent=None):
+    return R.parse_return(subject, SENDER, text, P.find_links(None, text), [], sent or t(12, 7), P.rules())
+
+
+def _dropoff_store():
+    """A store with the request of the same item (asin B0TEST0001) already read."""
+    store = M.new_store()
+    R.apply_return(store, request(), "<req1>", t(12, 1))
+    return store, next(iter(store["returns"].values()))
+
+
+def test_parse_dropoff_with_and_without_item_in_the_subject():
+    d = dropoff()
+    assert d == {"kind": "dropoff", "order": ORDER, "asin": "B0TEST0001", "item": "Acme Widget Holder Large",
+                 "refund": "£13.99", "refund_by": "2026-12-08", "product_image_url": None,
+                 "return_code_url": d["return_code_url"]} and "rmaId=ABC123RRMA" in d["return_code_url"]
+    bare = dropoff(subject="Your return drop-off confirmation")
+    assert bare["kind"] == "dropoff" and bare["item"] == "Acme Widget Holder Large"      # from the product link text
+    assert dropoff(subject="Fwd: Your return drop-off confirmation")["kind"] == "dropoff"
+
+
+def test_refund_by_year():
+    text = DROPOFF_BODY.replace("Dec 8", "Dec 30")
+    assert dropoff(text=text, sent=t(1, 2, 2027))["refund_by"] == "2026-12-30"       # a few days ago: last year
+    assert dropoff(text=text, sent=t(12, 28, 2026))["refund_by"] == "2026-12-30"
+    assert dropoff(text=DROPOFF_BODY.replace("Dec 8", "Jan 4"), sent=t(12, 28, 2026))["refund_by"] == "2027-01-04"
+
+
+def test_dropoff_subject_is_neither_request_nor_refund():
+    assert refund(subject=DROPOFF_SUBJECT)["kind"] == "dropoff"
+    assert request(subject="Your return of Blue Widget")["kind"] == "request"
+    assert refund(subject="Your refund confirmation")["kind"] == "refund"
+
+
+def test_dropoff_moves_an_open_return_to_returned():
+    store, r = _dropoff_store()
+    ev = R.apply_return(store, dropoff(), "<d1>", t(12, 7))
+    assert [e[0] for e in ev] == ["return_returned"] and ev[0][1] is r
+    assert r["status"] == "returned" and r["returned_at"] == t(12, 7).isoformat() and r["refund_by"] == "2026-12-08"
+    assert r["item"] == "Blue Widget with a very long name"                                # request's item kept
+    assert r["refund"] == "£12.99" and r["emails"] == ["<req1>", "<d1>"] and len(store["returns"]) == 1
+    # a resent drop-off: nothing changes, no event
+    assert R.apply_return(store, dropoff(), "<d2>", t(12, 8)) == []
+    assert r["returned_at"] == t(12, 7).isoformat() and r["emails"][-1] == "<d2>"
+
+
+def test_dropoff_fills_missing_fields_only():
+    store, r = _dropoff_store()
+    r.update(item=None, refund=None, asin=None)
+    R.apply_return(store, dropoff(), "<d1>", t(12, 7))
+    assert r["item"] == "Acme Widget Holder Large" and r["refund"] == "£13.99" and r["asin"] == "B0TEST0001"
+
+
+def test_dropoff_then_refund_twelve_minutes_later():
+    store, r = _dropoff_store()
+    R.apply_return(store, dropoff(), "<d1>", t(12, 7))
+    ev = R.apply_return(store, refund(), "<ref>", t(12, 7) + timedelta(minutes=12))
+    assert [e[0] for e in ev] == ["return_refunded"] and r["status"] == "refunded" and r["returned_at"]
+
+
+def test_refund_then_dropoff_stays_refunded():
+    store, r = _dropoff_store()
+    R.apply_return(store, refund(), "<ref>", t(12, 7))
+    assert R.apply_return(store, dropoff(), "<d1>", t(12, 7) + timedelta(minutes=12)) == []
+    assert r["status"] == "refunded" and r["returned_at"] is None and r["emails"][-1] == "<d1>" and len(store["returns"]) == 1
+
+
+def test_dropoff_without_a_request_creates_a_returned_return():
+    store = M.new_store()
+    ev = R.apply_return(store, dropoff(), "<d1>", t(12, 7))
+    [r] = store["returns"].values()
+    assert [e[0] for e in ev] == ["return_returned"] and r["status"] == "returned"
+    assert (r["order"], r["asin"], r["refund"], r["refund_by"]) == (ORDER, "B0TEST0001", "£13.99", "2026-12-08")
+    assert R.apply_return(store, dropoff(), "<d2>", t(12, 7)) == [] and len(store["returns"]) == 1
+    assert R.apply_return(store, dropoff(), "<d1>", t(12, 7)) == []
+    ev = R.apply_return(store, refund(), "<ref>", t(12, 7))
+    assert r["status"] == "refunded" and ev
+
+
+def test_dropoff_picks_up_a_refund_that_was_waiting():
+    store = M.new_store()
+    R.apply_return(store, refund(text=f"Order #{ORDER}\nTotal refund* £13.99\nAcme ( {ITEM_URL} )\n"), "<ref>", t(12, 7))
+    assert store["returns_refunds_pending"]
+    ev = R.apply_return(store, dropoff(), "<d1>", t(12, 7) + timedelta(minutes=12))
+    [r] = store["returns"].values()
+    assert r["status"] == "refunded" and [e[0] for e in ev] == ["return_refunded"] and not store["returns_refunds_pending"]
+
+
+def test_new_return_has_refund_by_and_old_ones_without_the_key_work():
+    store, r = _dropoff_store()
+    assert r["refund_by"] is None
+    del r["refund_by"]
+    v = R.view(r, date(2026, 12, 1))
+    assert v["refund_by"] is None and v["step"] == 1 and v["status_text"] == "Initiated"
+    R.apply_return(store, dropoff(), "<d1>", t(12, 7))
+    assert r["refund_by"] == "2026-12-08"
+
+
+def test_mark_refunded_from_open_and_from_returned():
+    store, r = _dropoff_store()
+    ev = R.mark_refunded(store, r["id"], t(12, 2))
+    assert [e[0] for e in ev] == ["return_refunded"] and r["status"] == "refunded" and r["refunded_at"] == t(12, 2).isoformat()
+    assert R.mark_refunded(store, r["id"], t(12, 3)) == [] and r["refunded_at"] == t(12, 2).isoformat()
+    store, r = _dropoff_store()
+    R.mark_returned(store, r["id"], t(12, 2))
+    assert R.mark_refunded(store, r["id"], t(12, 3)) and r["status"] == "refunded" and r["returned_at"]
+    import pytest
+    with pytest.raises(KeyError):
+        R.mark_refunded(store, "nope", t(12, 3))
+
+
+def test_view_steps():
+    store, r = _dropoff_store()
+    today = date(2026, 12, 1)
+    assert [R.view(r, today)[k] for k in ("step", "status_text", "status")] == [1, "Initiated", "open"]
+    R.mark_returned(store, r["id"], t(12, 2))
+    assert [R.view(r, today)[k] for k in ("step", "status_text")] == [2, "Dropped off"]
+    R.mark_refunded(store, r["id"], t(12, 3))
+    v = R.view(r, today)
+    assert (v["step"], v["status_text"], v["refunded_at"]) == (3, "Refunded", t(12, 3).isoformat())
+    assert not R.urgent(r, today)
+
+
+def test_listed_returns_shows_refunded_for_two_days_and_orders_the_steps():
+    store = M.new_store()
+    for i, d in enumerate(("2027-02-10", "2027-01-05", None, None, None, None)):
+        R.apply_return(store, {"kind": "request", "order": f"205-000000{i}-0000000", "asin": None, "item": f"Item {i}",
+                               "deadline": d}, f"<{i}>", t())
+    by = {r["item"]: r for r in store["returns"].values()}
+    R.mark_returned(store, by["Item 2"]["id"], t(12, 3))
+    R.mark_returned(store, by["Item 3"]["id"], t(12, 1))             # dropped off earlier: first of that group
+    R.mark_refunded(store, by["Item 4"]["id"], t(12, 4))
+    R.mark_refunded(store, by["Item 5"]["id"], t(12, 5))
+    now = t(12, 5) + timedelta(hours=1)
+    assert [r["item"] for r in R.listed_returns(store, now)] == ["Item 1", "Item 0", "Item 3", "Item 2", "Item 5", "Item 4"]
+    later = t(12, 6) + timedelta(hours=12)                            # Item 4 refunded 2 days + ago, Item 5 less
+    assert [r["item"] for r in R.listed_returns(store, later)] == ["Item 1", "Item 0", "Item 3", "Item 2", "Item 5"]
+    assert [r["item"] for r in R.listed_returns(store, t(12, 8))] == ["Item 1", "Item 0", "Item 3", "Item 2"]
+    assert [r["item"] for r in R.open_returns(store, date(2026, 12, 5))] == ["Item 1", "Item 0"]

@@ -70,7 +70,7 @@ class Slot(ParcelsEntity, SensorEntity):
 
 
 class Returns(ParcelsEntity, SensorEntity):
-    """sensor.parcels_returns: how many returns are waiting to be dropped off."""
+    """sensor.parcels_returns: the returns in the list (open, dropped off, refunded in the last 2 days)."""
     _attr_name = "Returns"
     _attr_icon = "mdi:package-up"
     _attr_native_unit_of_measurement = "returns"
@@ -86,12 +86,15 @@ class Returns(ParcelsEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         rows = self.manager.return_rows()
-        return {"returns": [{k: r[k] for k in ("id", "item", "deadline", "days_left", "urgent")} for r in rows],
-                "urgent_count": sum(1 for r in rows if r["urgent"])}
+        return {"returns": [{k: r[k] for k in ("id", "item", "deadline", "days_left", "urgent", "status_text", "step")}
+                            for r in rows],
+                "urgent_count": sum(1 for r in rows if r["urgent"]),
+                "to_drop_off": sum(1 for r in rows if r["status"] == "open"),
+                "awaiting_refund": sum(1 for r in rows if r["status"] == "returned")}
 
 
 class ReturnSlot(ParcelsEntity, SensorEntity):
-    """sensor.parcels_return_slot_N: the open return with the N-th soonest deadline, "none" when empty."""
+    """sensor.parcels_return_slot_N: the N-th return of the list (open first), "none" when empty."""
     _attr_icon = "mdi:package-up"
     _unrecorded_attributes = frozenset({"product_image_url", "return_code_url"})
 
@@ -108,6 +111,11 @@ class ReturnSlot(ParcelsEntity, SensorEntity):
     def native_value(self) -> str:
         row = self._row()
         return (row["item"] or "Return")[:250] if row else "none"
+
+    @property
+    def icon(self) -> str:
+        row = self._row()
+        return {2: "mdi:package-variant-closed-check", 3: "mdi:cash-check"}.get(row["step"] if row else 1, "mdi:package-up")
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

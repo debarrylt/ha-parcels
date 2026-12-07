@@ -363,8 +363,8 @@
       }
     },
     "returned": {
-      "name": "Returned",
-      "description": "Mark a return as dropped off (the refund email closes it later).",
+      "name": "Returned (dropped off)",
+      "description": "Mark a return as dropped off (step 2; the refund email closes it later).",
       "fields": {
         "return_id": {
           "name": "Return ID",
@@ -372,7 +372,21 @@
         },
         "slot": {
           "name": "Slot",
-          "description": "Row number among the open returns instead of an id."
+          "description": "Row number among the returns instead of an id."
+        }
+      }
+    },
+    "refunded": {
+      "name": "Refunded",
+      "description": "Mark a return as refunded (step 3), for a refund whose email was missed.",
+      "fields": {
+        "return_id": {
+          "name": "Return ID",
+          "description": "Return id (attribute id of sensor.parcels_return_slot_N)."
+        },
+        "slot": {
+          "name": "Slot",
+          "description": "Row number among the returns instead of an id."
         }
       }
     },

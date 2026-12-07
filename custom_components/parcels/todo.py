@@ -1,5 +1,5 @@
 """todo.parcels: parcels in flight plus those received in the last 7 days. Ticking one off = received.
-todo.parcels_returns: open returns; ticking one off = returned."""
+todo.parcels_returns: returns still to drop off; ticking one off = dropped off."""
 from __future__ import annotations
 
 from homeassistant.components.todo import TodoItem, TodoItemStatus, TodoListEntity, TodoListEntityFeature
@@ -67,7 +67,7 @@ class ReturnsTodo(ParcelsEntity, TodoListEntity):
     @property
     def todo_items(self) -> list[TodoItem]:
         items = []
-        for r in self.manager.return_rows():
+        for r in (r for r in self.manager.return_rows() if r["status"] == "open"):
             desc = " · ".join(x for x in (f"Order {r['order']}" if r["order"] else None,
                                           f"drop off at {r['location']}" if r["location"] else None,
                                           f"refund {r['refund']}" if r["refund"] else None) if x)

@@ -26,6 +26,8 @@ class ReturnRules:
     senders: tuple[str, ...]
     request_subject: list[re.Pattern]
     refund_subject: list[re.Pattern]
+    dropoff_subject: list[re.Pattern]     # group 1 (optional) = the item name
+    refund_by: list[re.Pattern]           # named groups day, month: when the refund will be issued
     deadline: list[re.Pattern]            # named groups day, month (a month name or its first letters)
     location: list[re.Pattern]
     order: list[re.Pattern]
@@ -71,7 +73,7 @@ _STRUCTS: dict[str, dict[str, type | tuple]] = {
                   "name_starts_with": bool},
 }
 _RETURNS = "returns"                                # field -> list (senders: plain strings, the others regexes)
-_RETURN_FIELDS = ("senders", "request_subject", "refund_subject", "deadline", "location", "order", "refund_amount",
+_RETURN_FIELDS = ("senders", "request_subject", "refund_subject", "dropoff_subject", "deadline", "refund_by", "location", "order", "refund_amount",
                   "qr_image", "product_image", "item_link", "return_code_link", "product_page", "product_page_image")
 _RETURN_STRINGS = ("senders", "product_page")       # plain text; the other fields are regexes
 SECTIONS = set(_LISTS) | set(_STATUS_MAPS) | {_PROBLEMS, _RETURNS} | set(_STRUCTS)
