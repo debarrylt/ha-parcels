@@ -33,8 +33,9 @@ Ship24. You confirm reception with one tap, and Home Assistant fires events you 
    Some shops email "shipped" without a tracking number while the carrier emails the number without naming the shop
    (a shop shipping through Global-e with DHL Express, for example). When such a carrier email and the shop's "shipped"
    email arrive within 36 hours of each other, and neither has another candidate, they become one parcel. Its card
-   shows "shipped at the same time (check)"; if two shops or two carrier parcels fit, nothing is joined (use
-   `parcels.merge`).
+   shows "shipped at the same time (check)". A carrier email that names the shop (DHL Express's later emails name the
+   shipper) joins that shop's untracked parcel within 7 days ("same shop, carrier email"). If two shops or two
+   carrier parcels fit, nothing is joined (use `parcels.merge`).
 
 **Email bodies are never stored.** Only a reference (IMAP UID and Message-ID, a subject line of up to 120 characters
 and a short note of what each email changed) is kept in Home Assistant's storage, so emails can be fetched again when
