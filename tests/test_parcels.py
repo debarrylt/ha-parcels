@@ -835,7 +835,7 @@ def test_shop_shipped_email_and_carrier_email_at_the_same_time_are_one_parcel():
     came two hours apart. The shop's parcel is kept and gets the carrier's number."""
     shop, dhl = _shop_shipped(t(7, 20)), _carrier_only(t(7, 18))
     store = _timing_store(shop, dhl)
-    assert M.timing_pairs(store, t(7, 21)) == [(dhl["id"], shop["id"])]
+    assert M.timing_pairs(store, t(7, 21)) == [(dhl["id"], shop["id"], "timing")]
     M.merge(store, dhl["id"], shop["id"], t(7, 21), "timing")
     assert shop["tracking"] == ["1000000042"] and shop["carrier"] == "dhl_express" and dhl["merged_into"] == shop["id"]
     assert "(check)" in M.view(shop, t(7).date())["merged"][0]
@@ -854,10 +854,22 @@ def test_timing_pairs_leave_tracked_amazon_unshipped_and_shop_named_parcels_alon
     tracked = {**_shop_shipped(t(7, 20)), "tracking": ["GN876543216GB"]}
     amazon = _shop_shipped(t(7, 20), "Amazon")
     ordered = {**_shop_shipped(t(7, 20)), "status": "ordered"}
-    named = {**_carrier_only(t(7, 18), "1000000099"), "merchant": "Example Pens"}
+    other_shop = {**_carrier_only(t(7, 18), "1000000099"), "merchant": "Another Shop"}
+    with_order = {**_carrier_only(t(7, 18), "1000000088"), "order": "X1234567890"}
     for other in (tracked, amazon, ordered):
         assert M.timing_pairs(_timing_store(other, dhl), t(7, 21)) == [], other["merchant"]
-    assert M.timing_pairs(_timing_store(_shop_shipped(t(7, 20)), named), t(7, 21)) == []
+    for carrier in (other_shop, with_order):
+        assert M.timing_pairs(_timing_store(_shop_shipped(t(7, 20)), carrier), t(7, 21)) == []
+
+
+def test_a_carrier_email_naming_the_shop_joins_its_untracked_parcel():
+    """DHL Express's second email named the shipper "EXAMPLE PENS"; the shop's own emails say "Example Pens"."""
+    shop = _shop_shipped(t(7, 20))
+    dhl = {**_carrier_only(t(4, 9)), "merchant": "EXAMPLE PENS"}         # days before: too far for timing alone
+    assert M.timing_pairs(_timing_store(shop, dhl), t(7, 23)) == [(dhl["id"], shop["id"], "shop")]
+    assert M.timing_pairs(_timing_store(shop, {**dhl, "merchant": "Other"}), t(7, 23)) == []
+    two = _shop_shipped(t(6, 8))
+    assert M.timing_pairs(_timing_store(shop, two, dhl), t(7, 23)) == []   # two shipped orders of that shop
 
 
 def test_an_email_listing_no_products_keeps_the_known_item():

@@ -435,7 +435,7 @@ def delivered_since(store: dict[str, Any], since: datetime) -> list[dict[str, An
 
 
 MERGE_HOW = {"last_mile": "same parcel on Ship24", "order": "same order number", "manual": "merged by hand",
-             "timing": "shipped at the same time (check)"}
+             "timing": "shipped at the same time (check)", "shop": "same shop, carrier email"}
 
 
 def merge_record(src: dict[str, Any], at: datetime, how: str) -> dict[str, Any]:
@@ -550,6 +550,7 @@ def last_mile_links(store: dict[str, Any], rows: list[dict]) -> list[tuple[str, 
 
 
 PAIR_WINDOW = timedelta(hours=36)    # a shop's "shipped" email and a shop-less carrier's first email this close: one parcel
+NAME_WINDOW = timedelta(days=7)      # ...and a carrier email naming the same shop
 SHIPPED = ("shipped", "in_transit", "out_for_delivery")
 
 
@@ -560,18 +561,31 @@ def _untracked_shipped(p: dict[str, Any]) -> bool:
             and norm_name(p.get("merchant")) != "amazon" and p.get("status") in SHIPPED and bool(p.get("status_at")))
 
 
-def timing_pairs(store: dict[str, Any], now: datetime) -> list[tuple[str, str]]:
-    """(carrier parcel id, shop parcel id): a carrier parcel whose emails name no shop (model.orphans) and a shop's
-    shipped parcel without a tracking number, whose first carrier email and "shipped" email are within PAIR_WINDOW.
+def _carrier_leg(p: dict[str, Any], now: datetime) -> bool:
+    """A carrier's parcel that no shop email has claimed: a number, no order number, not delivered, recent."""
+    return (active(p) and bool(p["tracking"]) and p.get("carrier") in rules().carriers and p["carrier"] != "amazon"
+            and not p.get("order") and p.get("status") not in ("delivered", "pickup") and now - first_seen(p) <= ORPHAN_DAYS)
+
+
+def timing_pairs(store: dict[str, Any], now: datetime) -> list[tuple[str, str, str]]:
+    """(carrier parcel id, shop parcel id, how): a carrier's parcel without an order number (model._carrier_leg) and a
+    shop's shipped parcel without a tracking number (Montblanc via Global-e and DHL Express, Dec 2026):
+    - "shop": the carrier's emails name the same shop (DHL's later email: "MONTBLANC") and its first email is within
+      NAME_WINDOW of the shop's "shipped" email;
+    - "timing": the carrier's emails name no shop, and its first email is within PAIR_WINDOW of the "shipped" email.
     Only a pair where each is the other's ONLY candidate: two of either side and nothing is joined. The shop's parcel
     is kept (it has the shop, order and items) and gets the carrier's number."""
     shops = [p for p in store["parcels"].values() if _untracked_shipped(p)]
-    cands = {o["id"]: [s["id"] for s in shops if abs(first_seen(o) - _dt(s["status_at"])) <= PAIR_WINDOW]
-             for o in orphans(store, now)}
+    cands: dict[str, list[tuple[str, str]]] = {}
+    for c in (p for p in store["parcels"].values() if _carrier_leg(p, now)):
+        name = norm_name(c.get("merchant"))
+        cands[c["id"]] = [(s["id"], "shop" if name else "timing") for s in shops
+                          if (name == norm_name(s["merchant"]) and abs(first_seen(c) - _dt(s["status_at"])) <= NAME_WINDOW)
+                          or (not name and abs(first_seen(c) - _dt(s["status_at"])) <= PAIR_WINDOW)]
     out = []
-    for oid, sids in cands.items():
-        if len(sids) == 1 and sum(sids[0] in other for other in cands.values()) == 1:
-            out.append((oid, sids[0]))
+    for cid, found in cands.items():
+        if len(found) == 1 and sum(found[0][0] in [x for x, _ in other] for other in cands.values()) == 1:
+            out.append((cid, *found[0]))
     return out
 
 
