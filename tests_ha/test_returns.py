@@ -121,14 +121,10 @@ async def test_entities_button_service_and_todo(hass, hass_client):
     # dropped off, oldest first: Blue Widget was in slot 1, so it is the one refunded
     assert soon["status"] == "refunded" and soon["refunded_at"] and late["status"] == "returned"
     assert [e["kind"] for e in events][-1] == "return_refunded"
-    # refunded ones come last; the list keeps it for two days
+    # a refunded return leaves the list at once
     assert hass.states.get("sensor.parcels_return_slot_1").state == "Green Gizmo"
-    assert hass.states.get("sensor.parcels_return_slot_2").state == "Blue Widget"
-    assert hass.states.get("sensor.parcels_return_slot_2").attributes["step"] == 3
+    assert hass.states.get("sensor.parcels_return_slot_2").state == "none"
     assert hass.states.get("button.parcels_return_slot_2_refunded").state == "unavailable"
-    soon["refunded_at"] = (dt_util.now() - timedelta(days=3)).isoformat()
-    m._changed()
-    await hass.async_block_till_done()
     assert hass.states.get("sensor.parcels_returns").state == "1"
 
     # the services
@@ -185,8 +181,9 @@ async def test_return_email_in_a_scan_creates_the_return_and_saves_the_qr(hass, 
         await m.async_scan()
     await hass.async_block_till_done()
     assert r["status"] == "refunded" and [e["kind"] for e in events] == ["return_new", "return_refunded"]
-    assert hass.states.get("sensor.parcels_returns").state == "1"          # refunded: shown for 2 days
-    assert hass.states.get("sensor.parcels_return_slot_1").attributes["step"] == 3
+    assert hass.states.get("sensor.parcels_returns").state == "0"          # refunded: off the list at once
+    assert hass.states.get("sensor.parcels_return_slot_1").state == "none"
+    assert m.data["returns"]                                               # kept until purge
     r["refunded_at"] = (dt_util.now() - timedelta(days=8)).isoformat()
     m._housekeeping()
     await hass.async_block_till_done()

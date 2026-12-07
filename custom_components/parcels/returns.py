@@ -18,7 +18,6 @@ from .rules import Rules
 KEEP_DONE = timedelta(days=7)        # refunded returns are kept this long
 KEEP_PENDING = timedelta(days=60)     # a refund with no return yet, or a dropped-off return with no refund yet, waits this long
 URGENT_DAYS = 14                      # open and less than this many days to the deadline = urgent
-SHOW_REFUNDED = timedelta(days=2)     # a refunded return stays in the list this long
 OPEN, RETURNED, REFUNDED = "open", "returned", "refunded"
 STEPS = {OPEN: (1, "Initiated"), RETURNED: (2, "Dropped off"), REFUNDED: (3, "Refunded")}
 
@@ -305,14 +304,12 @@ def _at(r: dict, key: str) -> datetime:
 
 
 def listed_returns(store: dict[str, Any], now: datetime) -> list[dict]:
-    """The list: open (soonest deadline first), dropped off (oldest first), then refunded less than SHOW_REFUNDED ago
-    (most recent first)."""
+    """The list: open (soonest deadline first), then dropped off (oldest first). A refunded return leaves the list at
+    once (it stays in the store until purge)."""
     rets = list(returns_of(store).values())
     opened = sorted((r for r in rets if r["status"] == OPEN), key=lambda r: (r.get("deadline") or "9999-12-31", r["created"]))
     dropped = sorted((r for r in rets if r["status"] == RETURNED), key=lambda r: _at(r, "returned_at"))
-    done = sorted((r for r in rets if r["status"] == REFUNDED and now - _at(r, "refunded_at") < SHOW_REFUNDED),
-                  key=lambda r: _at(r, "refunded_at"), reverse=True)
-    return opened + dropped + done
+    return opened + dropped
 
 
 def view(ret: dict, today: date) -> dict[str, Any]:

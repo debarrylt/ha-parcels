@@ -503,7 +503,7 @@ def test_view_steps():
     assert not R.urgent(r, today)
 
 
-def test_listed_returns_shows_refunded_for_two_days_and_orders_the_steps():
+def test_listed_returns_drops_refunded_at_once_and_orders_the_steps():
     store = M.new_store()
     for i, d in enumerate(("2027-02-10", "2027-01-05", None, None, None, None)):
         R.apply_return(store, {"kind": "request", "order": f"205-000000{i}-0000000", "asin": None, "item": f"Item {i}",
@@ -514,8 +514,6 @@ def test_listed_returns_shows_refunded_for_two_days_and_orders_the_steps():
     R.mark_refunded(store, by["Item 4"]["id"], t(12, 4))
     R.mark_refunded(store, by["Item 5"]["id"], t(12, 5))
     now = t(12, 5) + timedelta(hours=1)
-    assert [r["item"] for r in R.listed_returns(store, now)] == ["Item 1", "Item 0", "Item 3", "Item 2", "Item 5", "Item 4"]
-    later = t(12, 6) + timedelta(hours=12)                            # Item 4 refunded 2 days + ago, Item 5 less
-    assert [r["item"] for r in R.listed_returns(store, later)] == ["Item 1", "Item 0", "Item 3", "Item 2", "Item 5"]
-    assert [r["item"] for r in R.listed_returns(store, t(12, 8))] == ["Item 1", "Item 0", "Item 3", "Item 2"]
+    assert [r["item"] for r in R.listed_returns(store, now)] == ["Item 1", "Item 0", "Item 3", "Item 2"]
+    assert len(store["returns"]) == 6                                 # refunded ones are kept until purge
     assert [r["item"] for r in R.open_returns(store, date(2026, 12, 5))] == ["Item 1", "Item 0"]

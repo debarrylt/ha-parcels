@@ -303,7 +303,7 @@ Parcels also follows what you send back. Out of the box it reads Amazon UK's ret
 - A return goes through three steps: **Initiated** (`status` `open`, step 1: the request email), **Dropped off** (`returned`, step 2) and
   **Refunded** (`refunded`, step 3). Status only moves forward from emails.
 - The list (`sensor.parcels_return_slot_1` ... `_6`, `sensor.parcels_returns`) holds the open returns (soonest deadline first), then the dropped-off
-  ones (oldest first), then the ones refunded less than 2 days ago (most recent first). A return is **urgent** while it is open and
+  ones (oldest first); a return leaves the list as soon as it is refunded. A return is **urgent** while it is open and
   less than 14 days remain (`urgent`, `days_left`, and `urgent_count` on `sensor.parcels_returns`). `sensor.parcels_returns` also has
   `to_drop_off` (open) and `awaiting_refund` (dropped off).
 - The **drop-off confirmation** email ("Your return drop-off confirmation ...") moves the return to Dropped off and reads the date in
