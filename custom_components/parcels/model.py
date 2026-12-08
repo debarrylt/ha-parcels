@@ -619,13 +619,14 @@ def shop_check_due(p: dict[str, Any], now: datetime, start: float, every: float,
     return "check" if now - last >= timedelta(days=every) else None
 
 
-def shop_check_result(p: dict[str, Any], outcome: str, reason: str, now: datetime, done: bool) -> bool:
-    """Record a check. True when the parcel was flagged (the end of the checks without a number)."""
+def shop_check_result(p: dict[str, Any], outcome: str, reason: str, now: datetime, done: bool, flag: bool = True) -> bool:
+    """Record a check. True when the parcel was flagged (the end of the checks without a number; never when `flag` is
+    False: another shop's tracking page that can't be read is no reason to ask the user)."""
     state = p.get("shop_check") or {}
     p["shop_check"] = {"at": _iso(now), "tries": state.get("tries", 0) + 1, "outcome": outcome, "reason": reason[:60],
                        "done": done}
     p["updated"] = _iso(now)
-    if not done or outcome == "found" or p.get("flagged"):
+    if not done or not flag or outcome == "found" or p.get("flagged"):
         return False
     p.update(flagged=True, flag_reason=NO_TRACKING_REASON)
     return True

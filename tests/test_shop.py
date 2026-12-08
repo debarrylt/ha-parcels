@@ -83,12 +83,16 @@ SHIPPER = ('<p>Order AP-100234</p><p>Shipper Details: Express Courier (Air) By E
            'click here: <a href="%s">%s</a>)</p>')
 
 
-def test_a_number_that_is_a_link_to_a_carrier_or_holds_the_number():
-    body = FILLER + SHIPPER % ("https://www.dhl.com/xx/tracking?id=1234567890", "1234567890")
+def test_a_number_that_is_a_link_to_a_carrier():
+    body = FILLER + SHIPPER % ("https://www.dhl.com/xx/help?id=1234567890", "1234567890")
     r = S.read_page(200, "/Order/Track/77", body)
     assert (r.outcome, r.number) == (S.FOUND, "1234567890")
-    r = S.read_page(200, "/Order/Track/77", FILLER + SHIPPER % ("https://x.example.org/p?n=1234567890", "1234567890"))
-    assert r.number == "1234567890"
+
+
+def test_a_number_linking_to_itself_elsewhere_is_not_a_tracking_number():
+    # an order page's "#AB12345678" linking to /orders/AB12345678 is the order, not the parcel
+    r = S.read_page(200, "/Order/Track/77", FILLER + SHIPPER % ("https://x.example.org/orders/AB12345678", "AB12345678"))
+    assert r.outcome == S.NOT_YET
 
 
 def test_order_codes_and_skus_on_the_page_are_not_numbers():
@@ -222,6 +226,12 @@ def test_the_end_flags_once():
     assert p["flag_reason"] == M.NO_TRACKING_REASON and p["shop_check"]["tries"] == 2
     p.update(flagged=False)
     assert due(p, NOW + timedelta(days=9)) is None, "cleared by the user: not flagged again"
+
+
+def test_another_shops_unreadable_page_is_not_flagged():
+    p = _parcel()
+    assert M.shop_check_result(p, "unreadable", "the page needs a browser", NOW, True, flag=False) is False
+    assert not p["flagged"] and p["shop_check"]["done"]
 
 
 # --- adding a number

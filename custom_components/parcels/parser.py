@@ -356,8 +356,7 @@ def _generic_tracking_page(url: str, label: str) -> bool:
 
 def fits_tracking_label(text: str, links: list[tuple[str, str]]) -> str | None:
     """The tracking number an order page names: "Tracking number: X", or a number as the text of a link to a tracking
-    page, to a carrier's site, or to an address that holds the number. Other codes on the page (order numbers, SKUs)
-    don't count."""
+    page or to a carrier's site. Other codes on the page (order numbers, SKUs) don't count."""
     for m in TRACKING_LABEL.finditer(text):
         value = valid_tracking(m.group(1))
         if value:
@@ -368,7 +367,7 @@ def fits_tracking_label(text: str, links: list[tuple[str, str]]) -> str | None:
             return value
     for url, label in links:
         value = valid_tracking(label)
-        if value and (carrier_for_domain(urlsplit(url).hostname or "") or value in normalise_tracking(url)):
+        if value and carrier_for_domain(urlsplit(url).hostname or ""):
             return value
     return None
 

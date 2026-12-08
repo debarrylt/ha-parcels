@@ -17,6 +17,10 @@ CHECK = "custom_components.parcels.shop.check"
 ON = {"shop_check": True, "shop_check_start_days": 3, "shop_check_every_days": 2, "shop_check_stop_days": 30}
 
 
+SHOPIFY_URL = "https://shop.example.com/12345678/orders/" + "0" * 32
+OTHER_URL = "https://track.example.net/Order/Track/x?OrderId=GE100200300XX"
+
+
 async def _setup(hass, options):
     add_imap(hass)
     entry = MockConfigEntry(domain=DOMAIN, title="Parcels", version=1, data={}, options=options)
@@ -26,7 +30,7 @@ async def _setup(hass, options):
         await hass.async_block_till_done()
     m = entry.runtime_data
     p = model.new_parcel(dt_util.now() - timedelta(days=5))
-    p.update(merchant="Acme", order="A1", status="ordered", shop_order_url="https://shop.example.com/x")
+    p.update(merchant="Acme", order="A1", status="ordered", shop_order_url=SHOPIFY_URL)
     m.data["parcels"][p["id"]] = p
     m._changed()
     await hass.async_block_till_done()
@@ -138,3 +142,20 @@ async def test_a_parcel_with_an_order_is_not_joined(hass):
     assert await _run(m, shop.Result(shop.FOUND, "1234567890")) == 1
     assert not c.get("merged_into") and p["tracking"] == [] and p["flagged"] and p["shop_check"]["outcome"] == shop.UNREADABLE
 
+
+
+async def test_another_shops_unreadable_page_stops_without_a_flag(hass):
+    events = []
+    hass.bus.async_listen("parcels_update", lambda e: events.append(e.data["kind"]))
+    _, m, p = await _setup(hass, ON)
+    p.update(status="shipped", shop_order_url=OTHER_URL)
+    assert await _run(m, shop.Result(shop.UNREADABLE, reason="the page needs a browser")) == 1
+    await hass.async_block_till_done()
+    assert not p["flagged"] and "follow_up" not in events and p["shop_check"]["done"] and await _run(m) == 0
+
+
+async def test_the_pages_own_order_code_is_not_taken_as_the_number(hass):
+    _, m, p = await _setup(hass, ON)
+    p.update(status="shipped", shop_order_url=OTHER_URL, order="GE100200300XX")
+    assert await _run(m, shop.Result(shop.FOUND, "GE100200300XX")) == 1
+    assert p["tracking"] == [] and p["shop_check"]["outcome"] == shop.NOT_YET and not p["shop_check"]["done"]

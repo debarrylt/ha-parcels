@@ -168,6 +168,8 @@ number on the shop's tracking page"). A page that shows
 none yet is checked again every few days; a page that needs a login or a browser, or still shows nothing at the end, gets
 the parcel flagged ("No tracking number: look it up in the shop") with the order and Shop links on its tile, so you can
 add the number yourself: `text.parcels_slot_N_tracking`, `parcels.add_tracking`, or the to-do item's description.
+Only a Shopify order page leads to that flag: another shop's tracking page that can't be read is left alone, as the
+carrier's email usually follows. The page's own order number never counts as the tracking number.
 Expect the flag often: Shopify's newer order pages are drawn by a script and hide the number without a login, and Parcels
 does not work around that. Shopify also limits visits without a login, so each check may use one up.
 

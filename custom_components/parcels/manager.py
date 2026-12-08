@@ -39,7 +39,7 @@ from .const import (AI_NONE, AI_OLLAMA, AI_TASK, CONF_AI_ENTITY, CONF_AI_MODE, C
                     QR_MAX_BYTES, RETURN_PAGE_MAX_BYTES, RETURN_PAGE_TIMEOUT, RETURN_PAGE_USER_AGENT, RETURN_QR_DIR,
                     RETURN_QR_TIMEOUT, RETURNS_BACKFILL_DAYS,
                     SCAN_INTERVAL, SHOP_CHECK_INTERVAL, SHOP_DEFAULTS, SIGNAL_UPDATE, SLOTS, STORE_KEY, STORE_VERSION, TRACK_INTERVAL)
-from .parser import (Extraction, extract, is_home, normalise_tracking, rules,
+from .parser import (SHOPIFY_ORDER, Extraction, extract, is_home, normalise_tracking, rules,
                      pick_links, shop_links, valid_tracking)
 
 _LOGGER = logging.getLogger(__name__)
@@ -894,6 +894,10 @@ class ParcelsManager:
                     continue
                 if due == "check":
                     p["shop_check"]["tries"] -= 1          # shop_check_result counts it again, with its outcome
+                # the page's own order code (also in its address) is not a tracking number
+                if res.outcome == shop.FOUND and (model.same_tracking(res.number, normalise_tracking(p.get("order") or ""))
+                                                  or res.number in normalise_tracking(p["shop_order_url"])):
+                    res = shop.Result(shop.NOT_YET, reason="only the order number on the page")
                 if res.outcome == shop.FOUND:
                     # a carrier's own email may have made a parcel of this number already: join it to the order
                     other = next((o for o in self.data["parcels"].values()
@@ -915,7 +919,9 @@ class ParcelsManager:
                 done = res.outcome in (shop.FOUND, shop.UNREADABLE) or due == "give_up"
                 _LOGGER.info("Parcels: order page of %s: %s%s", model.title(p), res.outcome,
                              f" ({res.reason})" if res.reason else "")
-                flagged = model.shop_check_result(p, res.outcome, res.reason, now, done)
+                # only a Shopify order page is worth asking about; another shop's page may need a login or a browser
+                flagged = model.shop_check_result(p, res.outcome, res.reason, now, done,
+                                                  bool(SHOPIFY_ORDER.match(p["shop_order_url"])))
                 self._fire([("follow_up", p)] if flagged else [])
             found = found or res.outcome == shop.FOUND
             self._changed()
