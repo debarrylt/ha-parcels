@@ -250,6 +250,10 @@ class ParcelsManager:
         self._changed()
         if mails:
             await self.async_track()
+            try:                                  # a shipping email without a number: open its tracking page now
+                await self.async_shop_check()
+            except Exception:  # noqa: BLE001 - never let the page check break the scan
+                _LOGGER.exception("Parcels: order page check failed")
 
     async def _backfill_returns(self, entry: ConfigEntry) -> None:
         """First run with returns: read the last RETURNS_BACKFILL_DAYS of mail from the return senders (BODY.PEEK, so
@@ -891,8 +895,21 @@ class ParcelsManager:
                 if due == "check":
                     p["shop_check"]["tries"] -= 1          # shop_check_result counts it again, with its outcome
                 if res.outcome == shop.FOUND:
+                    # a carrier's own email may have made a parcel of this number already: join it to the order
+                    other = next((o for o in self.data["parcels"].values()
+                                  if o is not p and model.active(o) and not o.get("order")
+                                  and any(model.same_tracking(res.number, t) for t in o["tracking"])), None)
+                    blocked = any(o is not p and model.active(o) and o.get("order")
+                                  and any(model.same_tracking(res.number, t) for t in o["tracking"])
+                                  for o in self.data["parcels"].values())
                     try:
-                        model.add_tracking(self.data, p, res.number, now, "shop")
+                        if other and not blocked:
+                            model.merge(self.data, other["id"], p["id"], now, "page")
+                            _LOGGER.info("Parcels: %s joined %s (%s)", other["id"], p["id"], model.MERGE_HOW["page"])
+                            if p.get("flagged") and p.get("flag_reason") == model.NO_TRACKING_REASON:
+                                p.update(flagged=False, flag_reason=None, flag_cleared_at=model._iso(now))
+                        else:
+                            model.add_tracking(self.data, p, res.number, now, "shop")
                     except ValueError as err:
                         res = shop.Result(shop.UNREADABLE, reason=str(err))
                 done = res.outcome in (shop.FOUND, shop.UNREADABLE) or due == "give_up"

@@ -33,7 +33,26 @@ def test_direct_and_wrapped_shop_links():
 
 
 def test_other_shops_have_no_shop_links():
-    assert P.shop_links([("https://acme.example/orders/1", "View your order"), ("https://acme.example/t", "Track parcel")]) == (None, None)
+    assert P.shop_links([("https://acme.example/orders/1", "View your order"), ("https://acme.example/t", "Visit us")]) == (None, None)
+
+
+TRACK = "https://pens.example.net/Order/Track/77?OrderId=ab12"
+
+
+def test_a_generic_tracking_page_when_there_is_no_shopify_link():
+    assert P.shop_links([("https://pens.example.net/unsubscribe", "Unsubscribe"), (TRACK, "AP-100234")]) == (TRACK, None)
+    assert P.shop_links([("https://pens.example.net/x", "Track your order")]) == ("https://pens.example.net/x", None)
+    assert P.shop_links([("https://pens.example.net/tracking", "here")])[0] == "https://pens.example.net/tracking"
+    assert P.shop_links([(TRACK, "AP-100234"), (ORDER, "View your order")]) == (ORDER, None), "Shopify first"
+
+
+@pytest.mark.parametrize("url, label", [
+    ("https://pens.example.net/unsubscribe?track=1", "Unsubscribe"), ("https://t.17track.net/en#nums=1", "Track"),
+    ("https://www.dhl.com/xx/tracking?id=1234567890", "Track your parcel"), ("https://track.example.net/home", "Home"),
+    ("https://pens.example.net/home?track=1", "Home"), (APP, "Track order with Shop"),
+    ("https://pens.example.net/_t/c/v3/" + "B" * 40, "Track order with")])
+def test_links_that_are_not_a_shop_tracking_page(url, label):
+    assert P.shop_links([(url, label)])[0] is None
 
 
 def test_the_shop_app_link_is_not_the_carrier_page():
@@ -58,6 +77,25 @@ def test_an_email_keeps_its_shop_links():
 def test_a_number_on_the_page(body, number):
     r = S.read_page(200, "/orders/1", body)
     assert (r.outcome, r.number) == (S.FOUND, number)
+
+
+SHIPPER = ('<p>Order AP-100234</p><p>Shipper Details: Express Courier (Air) By ExampleCarrier (for more information, '
+           'click here: <a href="%s">%s</a>)</p>')
+
+
+def test_a_number_that_is_a_link_to_a_carrier_or_holds_the_number():
+    body = FILLER + SHIPPER % ("https://www.dhl.com/xx/tracking?id=1234567890", "1234567890")
+    r = S.read_page(200, "/Order/Track/77", body)
+    assert (r.outcome, r.number) == (S.FOUND, "1234567890")
+    r = S.read_page(200, "/Order/Track/77", FILLER + SHIPPER % ("https://x.example.org/p?n=1234567890", "1234567890"))
+    assert r.number == "1234567890"
+
+
+def test_order_codes_and_skus_on_the_page_are_not_numbers():
+    body = FILLER + SHIPPER % ("https://pens.example.net/item/9", "SKU-0099887766")
+    assert S.read_page(200, "/Order/Track/77", body).outcome == S.NOT_YET
+    assert S.read_page(200, "/Order/Track/77", FILLER + '<a href="https://www.dhl.com/xx/help">help</a> AP-100234').outcome == S.NOT_YET
+    assert S.read_page(200, "/Order/Track/77", "<div id='app'></div><script>var a=1</script>").outcome == S.UNREADABLE
 
 
 def test_page_without_a_number_is_not_yet():
@@ -162,6 +200,14 @@ def test_schedule():
     assert due(_parcel(days=60)) == "check", "an old order gets one check"
 
 
+def test_shipped_without_a_number_is_checked_at_once():
+    assert due(_parcel(days=0, status="shipped")) == "check"
+    assert due(_parcel(days=0)) is None
+    p = _parcel(days=0, status="shipped")
+    M.shop_check_result(p, "not_yet", "", NOW, False)
+    assert due(p) is None, "only the first check is early"
+
+
 @pytest.mark.parametrize("kw", [{"tracking": ["X1234567890"]}, {"shop_order_url": None}, {"status": "in_transit"},
                                 {"status": "delivered"}, {"received_at": NOW.isoformat()}, {"merged_into": "z"},
                                 {"carrier": "amazon"}, {"shop_check": {"done": True}}])
@@ -203,3 +249,13 @@ def test_another_flag_stays_and_taken_numbers_are_refused():
                                      ("A" * 40 + "1234", None), ("ABCDEFGH12", None), (None, None), ("ZS000<b>00000042", None)])
 def test_valid_tracking(raw, ok):
     assert P.valid_tracking(raw) == ok
+
+
+def test_merging_a_carrier_parcel_into_the_shop_parcel_keeps_the_number_carrier_and_status():
+    store, p = M.new_store(), _parcel(status="shipped")
+    c = M.new_parcel(NOW - timedelta(hours=2))
+    c.update(carrier="dhl", tracking=["1234567890"], status="in_transit", status_at=NOW.isoformat())
+    store["parcels"] = {p["id"]: p, c["id"]: c}
+    M.merge(store, c["id"], p["id"], NOW, "page")
+    assert (p["tracking"], p["order"], p["carrier"], p["status"]) == (["1234567890"], "A1", "dhl", "in_transit")
+    assert c["merged_into"] == p["id"] and p["merges"][-1]["how"] == "page" and "page" in M.MERGE_HOW

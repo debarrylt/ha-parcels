@@ -435,7 +435,8 @@ def delivered_since(store: dict[str, Any], since: datetime) -> list[dict[str, An
 
 
 MERGE_HOW = {"last_mile": "same parcel on Ship24", "order": "same order number", "manual": "merged by hand",
-             "timing": "shipped at the same time (check)", "shop": "same shop, carrier email"}
+             "timing": "shipped at the same time (check)", "shop": "same shop, carrier email",
+             "page": "tracking number on the shop's tracking page"}
 
 
 def merge_record(src: dict[str, Any], at: datetime, how: str) -> dict[str, Any]:
@@ -606,9 +607,11 @@ def shop_check_due(p: dict[str, Any], now: datetime, start: float, every: float,
     if state.get("done") or not p.get("shop_order_url") or not needs_tracking(p) or p.get("status") not in SHOP_STATUSES:
         return None
     age = now - first_seen(p)
+    last = _dt(state.get("at"))
+    if last is None and p.get("status") == "shipped":     # shipped without a number: look right away
+        return "check"
     if age < timedelta(days=start):
         return None
-    last = _dt(state.get("at"))
     if last is None:                      # at least one check, even when the order is already old
         return "check"
     if age >= timedelta(days=stop):

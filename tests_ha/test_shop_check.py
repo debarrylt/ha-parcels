@@ -112,3 +112,29 @@ async def test_legacy_options_have_the_settings(hass):
     r = await hass.config_entries.options.async_configure(r["flow_id"], {**ON, "home_postcode": "AB1 2CD"})
     assert r["type"] is FlowResultType.CREATE_ENTRY and entry.options["shop_check"] is True
     assert entry.options["shop_check_every_days"] == 2 and entry.options["home_postcode"] == "AB1 2CD"
+
+
+def _carrier_parcel(m, **kw):
+    c = model.new_parcel(dt_util.now() - timedelta(hours=2))
+    c.update(carrier="dhl", tracking=["1234567890"], status="in_transit", **kw)
+    m.data["parcels"][c["id"]] = c
+    return c
+
+
+async def test_a_carrier_parcel_with_the_number_joins_the_order(hass):
+    _, m, p = await _setup(hass, ON)
+    p.update(status="shipped")
+    c = _carrier_parcel(m)
+    assert await _run(m, shop.Result(shop.FOUND, "1234567890")) == 1
+    assert c["merged_into"] == p["id"] and p["tracking"] == ["1234567890"]
+    assert p["order"] == "A1" and p["merchant"] == "Acme" and p["carrier"] == "dhl" and p["status"] == "in_transit"
+    assert p["merges"][-1]["how"] == "page" and p["shop_check"]["done"] and not p["flagged"]
+
+
+async def test_a_parcel_with_an_order_is_not_joined(hass):
+    _, m, p = await _setup(hass, ON)
+    p.update(status="shipped")
+    c = _carrier_parcel(m, order="Z9", merchant="Other")
+    assert await _run(m, shop.Result(shop.FOUND, "1234567890")) == 1
+    assert not c.get("merged_into") and p["tracking"] == [] and p["flagged"] and p["shop_check"]["outcome"] == shop.UNREADABLE
+

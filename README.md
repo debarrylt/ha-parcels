@@ -160,8 +160,11 @@ Password fields stay blank; leave them blank to keep the stored value. The integ
 or, failing that, your home names (for example the name of your Amazon address-book entry). A parcel for another
 address is marked "elsewhere" and not counted as arriving today. Leave both empty to switch the check off.
 
-**Orders without a tracking number.** Some Shopify shops never email the number. When switched on, Parcels opens the
-order link from the shop's email a set number of days after the order. A number shown there is added. A page that shows
+**Orders without a tracking number.** Some shops never email the number. When switched on, Parcels opens the
+order link from the shop's email a set number of days after the order. It also follows a shop's own tracking-page link
+(any shop, not only Shopify), and does so right away when a "shipped" email arrives without a number. A number shown
+there is added. When a carrier's own email already made a parcel with that number, it is joined to the order ("tracking
+number on the shop's tracking page"). A page that shows
 none yet is checked again every few days; a page that needs a login or a browser, or still shows nothing at the end, gets
 the parcel flagged ("No tracking number: look it up in the shop") with the order and Shop links on its tile, so you can
 add the number yourself: `text.parcels_slot_N_tracking`, `parcels.add_tracking`, or the to-do item's description.

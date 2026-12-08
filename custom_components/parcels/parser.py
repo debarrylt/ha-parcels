@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from email.utils import parsedate_to_datetime
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from . import rules as _rules
 
@@ -322,9 +322,12 @@ def safe_url(url: str | None, limit: int = MAX_URL) -> str | None:
 
 
 def shop_links(links: list[tuple[str, str]]) -> tuple[str | None, str | None]:
-    """(order page, order in the Shop app) from a Shopify shop's email. Forwarded emails hide both behind the shop's
-    mail-tracking address, so there the link text decides."""
-    order = shop = None
+    """(order page, order in the Shop app) from a shop's email. Shopify's order link comes first. Without one, any
+    shop's own tracking page will do: the first link labelled like "Track your order" or with "track" in its path
+    (/Order/Track/x, /tracking), unless it is a footer link, 17track, or a carrier's page (that needs the number we
+    lack). Forwarded Shopify emails hide both links behind the shop's mail-tracking address, so there the link text
+    decides."""
+    order = shop = generic = None
     for url, label in links:
         url, label = safe_url(url, MAX_SHOP_URL), label.strip()
         if not url:
@@ -334,12 +337,27 @@ def shop_links(links: list[tuple[str, str]]) -> tuple[str | None, str | None]:
             shop = url if SHOP_APP_LABEL.match(label) or "track" in label.lower() else None
         elif not order and wrapped and (_ACTIVE.order_label.search(label) or "/_t/c/" not in url):
             order = url
-    return order, shop
+        elif not generic and not wrapped and _generic_tracking_page(url, label):
+            generic = url
+    return order or generic, shop
+
+
+def _generic_tracking_page(url: str, label: str) -> bool:
+    """A shop's own tracking page: the label says "track", or "track" is in the address's path (not host or query)."""
+    if SHOP_APP.match(url) or SHOP_APP_LABEL.match(label) or "/_t/c/" in url or "17track" in url.lower():
+        return False
+    if _ACTIVE.not_a_parcel_link.search(url) or _ACTIVE.not_a_parcel_link.search(label):
+        return False
+    parts = urlsplit(url)
+    if carrier_for_domain(parts.hostname or ""):
+        return False
+    return bool(_ACTIVE.track_label.search(label) or "track" in parts.path.lower())
 
 
 def fits_tracking_label(text: str, links: list[tuple[str, str]]) -> str | None:
-    """The tracking number an order page names: "Tracking number: X", or a number of a known carrier as the text of a
-    link. Other codes on the page (order numbers, SKUs) don't count."""
+    """The tracking number an order page names: "Tracking number: X", or a number as the text of a link to a tracking
+    page, to a carrier's site, or to an address that holds the number. Other codes on the page (order numbers, SKUs)
+    don't count."""
     for m in TRACKING_LABEL.finditer(text):
         value = valid_tracking(m.group(1))
         if value:
@@ -347,6 +365,10 @@ def fits_tracking_label(text: str, links: list[tuple[str, str]]) -> str | None:
     for url, label in links:
         value = valid_tracking(label) if re.search(r"track|parcel", url, re.I) else None
         if value:
+            return value
+    for url, label in links:
+        value = valid_tracking(label)
+        if value and (carrier_for_domain(urlsplit(url).hostname or "") or value in normalise_tracking(url)):
             return value
     return None
 
