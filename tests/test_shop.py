@@ -206,13 +206,15 @@ def test_schedule():
 
 def test_shipped_without_a_number_is_checked_at_once():
     assert due(_parcel(days=0, status="shipped")) == "check"
+    # "Your order has been shipped ... has been sent" reads as in transit (Global-e shops, Dec 2026)
+    assert due(_parcel(days=0, status="in_transit")) == "check"
     assert due(_parcel(days=0)) is None
     p = _parcel(days=0, status="shipped")
     M.shop_check_result(p, "not_yet", "", NOW, False)
     assert due(p) is None, "only the first check is early"
 
 
-@pytest.mark.parametrize("kw", [{"tracking": ["X1234567890"]}, {"shop_order_url": None}, {"status": "in_transit"},
+@pytest.mark.parametrize("kw", [{"tracking": ["X1234567890"]}, {"shop_order_url": None},
                                 {"status": "delivered"}, {"received_at": NOW.isoformat()}, {"merged_into": "z"},
                                 {"carrier": "amazon"}, {"shop_check": {"done": True}}])
 def test_not_checked(kw):

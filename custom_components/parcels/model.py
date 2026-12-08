@@ -591,7 +591,8 @@ def timing_pairs(store: dict[str, Any], now: datetime) -> list[tuple[str, str, s
 
 
 NO_TRACKING_REASON = "No tracking number: look it up in the shop"
-SHOP_STATUSES = (None, "ordered", "shipped")
+# a shop email may call a parcel "in transit" ("has been sent") before any carrier has a number for us
+SHOP_STATUSES = (None, "ordered", *SHIPPED)
 
 
 def needs_tracking(p: dict[str, Any]) -> bool:
@@ -608,7 +609,7 @@ def shop_check_due(p: dict[str, Any], now: datetime, start: float, every: float,
         return None
     age = now - first_seen(p)
     last = _dt(state.get("at"))
-    if last is None and p.get("status") == "shipped":     # shipped without a number: look right away
+    if last is None and p.get("status") in SHIPPED:     # shipped without a number: look right away
         return "check"
     if age < timedelta(days=start):
         return None
