@@ -587,6 +587,7 @@ def last_mile_links(store: dict[str, Any], rows: list[dict]) -> list[tuple[str, 
 
 PAIR_WINDOW = timedelta(hours=36)    # a shop's "shipped" email and a shop-less carrier's first email this close: one parcel
 NAME_WINDOW = timedelta(days=7)      # ...and a carrier email naming the same shop
+ORDER_WINDOW = timedelta(days=14)    # an order not yet shipped and the first email of a carrier naming that shop
 SHIPPED = ("shipped", "in_transit", "out_for_delivery")
 
 
@@ -595,6 +596,26 @@ def _untracked_shipped(p: dict[str, Any]) -> bool:
     "your order has been shipped" with only Global-e's own order number; DHL Express emailed the waybill alone)."""
     return (active(p) and not p["tracking"] and bool(p.get("merchant")) and p.get("carrier") in (None, "")
             and norm_name(p.get("merchant")) != "amazon" and p.get("status") in SHIPPED and bool(p.get("status_at")))
+
+
+def _untracked_ordered(p: dict[str, Any]) -> bool:
+    """A shop's order that no email has called shipped yet, without a tracking number: the carrier may write first
+    (Diptyque, Dec 2026: DPD's "we're expecting your DIPTYQUE PARIS parcel" came before any shipping email)."""
+    return (active(p) and not p["tracking"] and bool(p.get("merchant")) and p.get("carrier") in (None, "")
+            and norm_name(p.get("merchant")) != "amazon" and p.get("status") == "ordered" and bool(p.get("status_at")))
+
+
+def same_shop(a: str | None, b: str | None) -> bool:
+    """The same shop under two spellings: equal once normalised, or one name is the other's first word(s)
+    ("Diptyque" / "DIPTYQUE PARIS"). A short first word alone ("The", "Mr") is not enough."""
+    na, nb = norm_name(a), norm_name(b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    wa, wb = re.findall(r"[a-z0-9]+", (a or "").lower()), re.findall(r"[a-z0-9]+", (b or "").lower())
+    short, long_ = sorted((wa, wb), key=len)
+    return len(short) < len(long_) and long_[:len(short)] == short and len("".join(short)) >= 5
 
 
 def _carrier_leg(p: dict[str, Any], now: datetime) -> bool:
@@ -606,18 +627,23 @@ def _carrier_leg(p: dict[str, Any], now: datetime) -> bool:
 def timing_pairs(store: dict[str, Any], now: datetime) -> list[tuple[str, str, str]]:
     """(carrier parcel id, shop parcel id, how): a carrier's parcel without an order number (model._carrier_leg) and a
     shop's shipped parcel without a tracking number (Montblanc via Global-e and DHL Express, Dec 2026):
-    - "shop": the carrier's emails name the same shop (DHL's later email: "MONTBLANC") and its first email is within
-      NAME_WINDOW of the shop's "shipped" email;
+    - "shop": the carrier's emails name the same shop (DHL's later email: "MONTBLANC", see same_shop) and its first
+      email is within NAME_WINDOW of the shop's "shipped" email, or within ORDER_WINDOW after an order no email has
+      called shipped yet (DPD wrote before Diptyque did);
     - "timing": the carrier's emails name no shop, and its first email is within PAIR_WINDOW of the "shipped" email.
     Only a pair where each is the other's ONLY candidate: two of either side and nothing is joined. The shop's parcel
     is kept (it has the shop, order and items) and gets the carrier's number."""
     shops = [p for p in store["parcels"].values() if _untracked_shipped(p)]
+    ordered = [p for p in store["parcels"].values() if _untracked_ordered(p)]
     cands: dict[str, list[tuple[str, str]]] = {}
     for c in (p for p in store["parcels"].values() if _carrier_leg(p, now)):
-        name = norm_name(c.get("merchant"))
-        cands[c["id"]] = [(s["id"], "shop" if name else "timing") for s in shops
-                          if (name == norm_name(s["merchant"]) and abs(first_seen(c) - _dt(s["status_at"])) <= NAME_WINDOW)
-                          or (not name and abs(first_seen(c) - _dt(s["status_at"])) <= PAIR_WINDOW)]
+        name, seen = c.get("merchant"), first_seen(c)
+        cands[c["id"]] = [(s["id"], "shop" if norm_name(name) else "timing") for s in shops
+                          if (same_shop(name, s["merchant"]) and abs(seen - _dt(s["status_at"])) <= NAME_WINDOW)
+                          or (not norm_name(name) and abs(seen - _dt(s["status_at"])) <= PAIR_WINDOW)]
+        # an order not yet called shipped: only a carrier email naming that shop, after the order, within ORDER_WINDOW
+        cands[c["id"]] += [(s["id"], "shop") for s in ordered if same_shop(name, s["merchant"])
+                           and timedelta(hours=-1) <= seen - _dt(s["status_at"]) <= ORDER_WINDOW]
     out = []
     for cid, found in cands.items():
         if len(found) == 1 and sum(found[0][0] in [x for x, _ in other] for other in cands.values()) == 1:

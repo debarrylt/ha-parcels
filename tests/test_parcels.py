@@ -903,3 +903,25 @@ def test_dpd_expecting_your_parcel_is_shipped_not_delivered():
     assert P.extract("Your parcel", dpd, "We'll take a photo as proof it has been delivered.", t(10)).status is None
     assert P._find_status("We're expecting your parcel", "") == "shipped"
     assert P.extract("Delivered", dpd, "Your parcel has been delivered. We took a photo as proof.", t(10)).status == "delivered"
+
+
+def test_same_shop_spellings():
+    assert M.same_shop("Example Pens", "EXAMPLE PENS") and M.same_shop("Exampleshop", "EXAMPLESHOP LONDON")
+    assert M.same_shop("EXAMPLESHOP LONDON", "Exampleshop")
+    assert not M.same_shop("Example", "Examples Ltd") and not M.same_shop("The", "The Pen Shop")
+    assert not M.same_shop("Pens", "Pens Direct")            # a short word alone is not a shop
+    assert not M.same_shop(None, "Exampleshop") and not M.same_shop("Exampleshop London", "Exampleshop Paris")
+
+
+def test_a_carrier_writing_before_the_shop_ships_joins_the_order():
+    """Diptyque (Dec 2026): order confirmed on the 9th, DPD's "we're expecting your DIPTYQUE PARIS parcel" on the 10th,
+    no shipping email from the shop yet. The carrier names the shop: one parcel."""
+    shop = {**_shop_shipped(t(5, 18), "Exampleshop"), "status": "ordered", "order": "4300042"}
+    dpd = {**_carrier_only(t(6, 15)), "carrier": "dpd", "merchant": "EXAMPLESHOP PARIS", "status": "shipped"}
+    assert M.timing_pairs(_timing_store(shop, dpd), t(6, 16)) == [(dpd["id"], shop["id"], "shop")]
+    assert M.timing_pairs(_timing_store(shop, {**dpd, "merchant": None}), t(6, 16)) == []      # no name: not enough
+    assert M.timing_pairs(_timing_store(shop, {**dpd, "merchant": "Other"}), t(6, 16)) == []
+    early = {**dpd, "emails": [{"key": "d", "date": t(4).isoformat()}]}                         # before the order
+    assert M.timing_pairs(_timing_store(shop, early), t(6, 16)) == []
+    second = {**shop, "id": "other1", "order": "4300077"}
+    assert M.timing_pairs(_timing_store(shop, second, dpd), t(6, 16)) == []                      # two open orders

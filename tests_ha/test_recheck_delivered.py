@@ -32,6 +32,7 @@ async def test_dpd_expecting_email_no_longer_delivers(hass):
     with patch(FETCH_UIDS, AsyncMock(return_value=mails)):
         await m._recheck_delivered(entry)
     assert p["status"] == "shipped" and p["delivered_at"] is None and p["delivered_v5_checked"]
+    assert p["emails"][0]["note"] != "Delivered"
 
 
 async def test_a_real_delivery_email_stays_delivered(hass):

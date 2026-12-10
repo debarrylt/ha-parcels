@@ -418,6 +418,8 @@ class ParcelsManager:
             if found and all(found) and (any(rules().progress_bar.search(m.text) for m in found) or misread):
                 exs = [extract(m.subject, m.sender, m.text, m.sent_at, m.links) for m in found]
                 if model.rebuild_status(p, exs):
+                    for e, ex in zip(p["emails"], exs):      # the email list said "Delivered" too
+                        e["note"] = model.email_note(ex)
                     _LOGGER.info("Parcels: %s was not delivered after all", model.title(p))
             p["delivered_rechecked"] = p["delivered_v4_checked"] = p["delivered_v5_checked"] = True
 
