@@ -3,6 +3,11 @@ received:
     parcel_id: {example: "a1b2c3d4", selector: {text: {}}}
     slot: {example: 1, selector: {number: {min: 1, max: 99, mode: box}}}
     received: {default: true, selector: {boolean: {}}}
+cancelled:
+  fields:
+    parcel_id: {example: "a1b2c3d4", selector: {text: {}}}
+    slot: {example: 1, selector: {number: {min: 1, max: 99, mode: box}}}
+    cancelled: {default: true, selector: {boolean: {}}}
 follow_up:
   fields:
     parcel_id: {selector: {text: {}}}

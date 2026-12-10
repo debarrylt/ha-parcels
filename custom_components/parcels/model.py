@@ -58,6 +58,7 @@ def new_parcel(now: datetime) -> dict[str, Any]:
             "eta_window": None, "eta_at": None, "problem": None, "problem_at": None, "flagged": False,
             "flag_reason": None, "flag_cleared_at": None, "created": _iso(now), "updated": _iso(now), "emails": [],
             "details_pending": False, "t17": {}, "delivered_at": None, "received_at": None,
+            "cancelled_at": None,
             "possible_duplicate_of": None, "manual": False, "order_url": None, "carrier_url": None,
             "shop_order_url": None, "shop_url": None, "lines": [],
             "lines_checked": True, "shipments": [], "shipments_checked": True}
@@ -84,8 +85,13 @@ def title(p: dict[str, Any]) -> str:
     return f"{merchant}: {p['item']}" if p.get("item") else merchant
 
 
+def closed(p: dict[str, Any]) -> bool:
+    """The user is done with the parcel: received, or the order was cancelled. Nothing is tracked or announced for it."""
+    return bool(p.get("received_at") or p.get("cancelled_at"))
+
+
 def active(p: dict[str, Any]) -> bool:
-    return not p.get("received_at") and not p.get("merged_into")
+    return not closed(p) and not p.get("merged_into")
 
 
 def same_tracking(a: str, b: str) -> bool:
@@ -170,6 +176,21 @@ def set_status(p: dict[str, Any], status: str | None, at: datetime, source: str)
             p["problem"] = None
         return status
     return None
+
+
+REVIVE_ON = ("shipped", "in_transit", "out_for_delivery", "pickup", "delivered")   # news that proves a cancelled order went ahead
+
+
+def revive_cancelled(p: dict[str, Any], status: str | None, at: datetime) -> bool:
+    """News from AFTER the cancellation (email sent / carrier event time) says the order shipped after all: the parcel
+    is tracked again and flagged. News from before the cancellation, or a mere refund email, changes nothing. True when
+    the parcel was revived."""
+    if not p.get("cancelled_at") or p.get("received_at") or status not in REVIVE_ON:
+        return False
+    if at <= _dt(p["cancelled_at"]):
+        return False
+    p.update(cancelled_at=None, flagged=True, flag_reason=("Cancelled, then " + status.replace("_", " "))[:60])
+    return True
 
 
 REOPEN_ON = ("out_for_delivery", "pickup")     # carrier news only: a late "shipped" mail must not undo a delivery
@@ -285,13 +306,19 @@ def apply_extraction(store: dict[str, Any], ex: Extraction, email: dict[str, Any
     if stage == "llm":
         p["lines"] = merge_lines(p.get("lines"), ex.lines)
     old = p.get("status")
-    reopened = reopen(p, ex.status, at)
-    changed = p["status"] if reopened and p["status"] != old else set_status(p, ex.status, at, "email")
-    if reopened:
+    revived = revive_cancelled(p, ex.status, at)
+    if revived:
         events.append(("follow_up", p))
-    if set_problem(p, ex.problem, at):
-        events.append(("problem", p))
-    set_eta(p, ex.eta_date, ex.eta_window, at)
+    if p.get("cancelled_at") and not p.get("received_at"):    # a cancelled order: later mail (refund...) only attaches
+        reopened, changed = False, None
+    else:
+        reopened = reopen(p, ex.status, at)
+        changed = p["status"] if reopened and p["status"] != old else set_status(p, ex.status, at, "email")
+        if reopened:
+            events.append(("follow_up", p))
+        if set_problem(p, ex.problem, at):
+            events.append(("problem", p))
+        set_eta(p, ex.eta_date, ex.eta_window, at)
     note = email_note(ex)
     known = next((e for e in p["emails"] if e["key"] == email["key"]), None)
     if known is None:
@@ -357,6 +384,13 @@ def apply_t17(p: dict[str, Any], status: str, info: str | None, at: datetime | N
     last = _dt(p["t17"].get("at"))
     if last and at <= last and p["t17"].get("status") == status:
         return events
+    if p.get("cancelled_at"):          # only news from after the cancellation counts, and only that it shipped
+        if revive_cancelled(p, T17_STATUS.get((status or "").lower(), (None, None))[0], at):
+            p["t17"].update(status=status, info=info, location=location or None, at=_iso(at), seen=_iso(now))
+            set_status(p, T17_STATUS[(status or "").lower()][0], at, "17track")
+            p["updated"] = _iso(now)
+            events.append(("follow_up", p))
+        return events
     p["t17"].update(status=status, info=info, location=location or None, at=_iso(at), seen=_iso(now))
     new_status, problem = T17_STATUS.get((status or "").lower(), (None, None))
     old = p.get("status")
@@ -403,11 +437,12 @@ def purge(store: dict[str, Any], now: datetime) -> list[dict]:
     """Drop parcels received more than KEEP_RECEIVED ago. Returns the removed parcels."""
     gone = [p for p in store["parcels"].values()
             if (p.get("received_at") and now - _dt(p["received_at"]) > KEEP_RECEIVED)
+            or (p.get("cancelled_at") and now - _dt(p["cancelled_at"]) > KEEP_RECEIVED)
             or (p.get("merged_into") and now - _dt(p["updated"]) > KEEP_RECEIVED)]
     arch = store.setdefault("archive", {})
     for p in gone:
         del store["parcels"][p["id"]]
-        if not p.get("merged_into") and (p.get("delivered_at") or p.get("received_at")):
+        if not p.get("merged_into") and not p.get("cancelled_at") and (p.get("delivered_at") or p.get("received_at")):
             arch[p["id"]] = delivery_record(p)
     for k in [k for k, r in arch.items() if now - _dt(r["at"]) > KEEP_ARCHIVE]:
         del arch[k]
@@ -429,7 +464,7 @@ def delivered_since(store: dict[str, Any], since: datetime) -> list[dict[str, An
     lines are in the parcel they were merged into)."""
     out = {k: r for k, r in store.get("archive", {}).items()}
     for p in store["parcels"].values():
-        if not p.get("merged_into") and (p.get("delivered_at") or p.get("received_at")):
+        if not p.get("merged_into") and not p.get("cancelled_at") and (p.get("delivered_at") or p.get("received_at")):
             out[p["id"]] = delivery_record(p)
     return sorted((r for r in out.values() if _dt(r["at"]) >= since), key=lambda r: r["at"])
 
@@ -695,8 +730,8 @@ def out_today(p: dict[str, Any], today: date) -> bool:
     date and time slot the day before and often no "out for delivery" email on the day. A label that is only created
     ("shipped") counts only when the email gave a time slot, which comes from the carrier. Carriers that always email
     on the day (Amazon) are never inferred: their "Dispatched ... arriving today" is not out for delivery (Nov 2026)."""
-    if p.get("received_at") or p.get("problem"):
-        return p.get("status") == "out_for_delivery" and not p.get("received_at")
+    if closed(p) or p.get("problem"):
+        return p.get("status") == "out_for_delivery" and not closed(p)
     if p.get("status") == "out_for_delivery":
         return True
     if p.get("carrier") in SENDS_OUT_FOR_DELIVERY:
@@ -706,6 +741,8 @@ def out_today(p: dict[str, Any], today: date) -> bool:
 
 
 def status_text(p: dict[str, Any], today: date | None = None) -> str:
+    if p.get("cancelled_at") and not p.get("received_at"):
+        return "Cancelled"
     if p.get("received_at"):
         return "Received"
     if p.get("problem") and p.get("status") != "delivered":
@@ -745,7 +782,7 @@ def view(p: dict[str, Any], today: date) -> dict[str, Any]:
             # for the card's status line, for two days after a merge
             "merged_recent": next((f"Merged with {m['title']}" + (f" ({m['tracking'][0]})" if m.get("tracking") else "")
                                    for m in reversed(p.get("merges") or []) if (today - _dt(m["at"]).date()).days < 2), None),
-            "delivered": p.get("status") == "delivered", "received": bool(p.get("received_at")),
+            "delivered": p.get("status") == "delivered", "received": bool(p.get("received_at")), "cancelled": bool(p.get("cancelled_at")),
             "details_pending": bool(p.get("details_pending")), "possible_duplicate_of": p.get("possible_duplicate_of"),
             "ship_to": p.get("ship_to"), "elsewhere": bool(p.get("elsewhere")),
             "line": " · ".join(x for x in (eta_text(p, today), carrier, status_text(p, today),

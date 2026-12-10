@@ -229,10 +229,10 @@ One service device, "Parcels":
 |---|---|
 | `todo.parcels` | Parcels in flight plus those received in the last 7 days. Ticking an item = received; add one by hand (put `tracking: <number>` in the description to track it). |
 | `sensor.parcels_in_flight` | Number of parcels in flight. Attributes: `arriving_today`, `out_for_delivery`, `delivered_to_confirm`, `follow_up`, `details_pending`, `more`, `delivered_log`, `last_scan`, `last_error`, `last_mile`. |
-| `sensor.parcels_slot_1` ... `_8` | One row each, ordered delivered-to-confirm, flagged, then by ETA. State is the title ("Amazon: USB-C hub") or `none`. Attributes: `parcel_id`, `title`, `eta`, `status`, `carrier`, `tracking`, `tracking_numbers`, `live`, `last_event`, `location`, `url`, `carrier_url`, `order_url`, `shop_url`, `t17_url`, `needs_tracking`, `order`, `merchant`, `emails`, `flagged`, `flag_reason`, `delivered`, `received`, `details_pending`, `possible_duplicate_of`, `ship_to`, `elsewhere`, `line`. |
+| `sensor.parcels_slot_1` ... `_8` | One row each, ordered delivered-to-confirm, flagged, then by ETA. State is the title ("Amazon: USB-C hub") or `none`. Attributes: `parcel_id`, `title`, `eta`, `status`, `carrier`, `tracking`, `tracking_numbers`, `live`, `last_event`, `location`, `url`, `carrier_url`, `order_url`, `shop_url`, `t17_url`, `needs_tracking`, `order`, `merchant`, `emails`, `flagged`, `flag_reason`, `delivered`, `received`, `cancelled`, `details_pending`, `possible_duplicate_of`, `ship_to`, `elsewhere`, `line`. |
 | `text.parcels_slot_N_tracking` | Type the tracking number of the parcel in slot N. Available only while it has none. |
 | `binary_sensor.parcels_ai_online` | The configured AI answers (AI Task entity available, or Ollama reachable with the model). Always off in rules-only mode. Attribute `pending_emails`. |
-| `button.parcels_slot_N_received` / `_follow_up` | Act on whichever parcel is currently in slot N (available while the slot is filled). |
+| `button.parcels_slot_N_received` / `_follow_up` / `_cancel` | Act on whichever parcel is currently in slot N (available while the slot is filled). Cancel = you cancelled the order: the parcel leaves the list and is no longer tracked, later emails for it (refund...) are filed quietly, and it is dropped after 7 days. Mail or carrier news sent after the cancel that says it shipped brings it back, flagged. |
 | `sensor.parcels_returns` | Number of returns in the list (see [Returns](#returns)). Attributes: `returns` (list of `id`, `item`, `deadline`, `days_left`, `urgent`, `status_text`, `step`), `urgent_count`, `to_drop_off` (open) and `awaiting_refund` (dropped off). |
 | `sensor.parcels_return_slot_1` ... `_6` | One return each, in list order. State is the item or `none`. Attributes: `id`, `item`, `merchant`, `order`, `deadline`, `days_left`, `urgent`, `location`, `refund`, `product_image_url`, `return_code_url`, `has_qr`, `status` (`open`, `returned` or `refunded`), `step` (1-3), `status_text` (Initiated / Dropped off / Refunded), `returned_at`, `refunded_at`, `refund_by`. |
 | `button.parcels_return_slot_N_returned` | "Return slot N dropped off": mark the return in slot N as dropped off (available while it is open). |
@@ -247,6 +247,7 @@ Entity IDs follow the names above for a default setup.
 | Service | Fields | Description |
 |---|---|---|
 | `parcels.received` | `parcel_id` or `slot`, `received` (default true) | Confirm reception (false = undo). Archives the parcel in 17TRACK. |
+| `parcels.cancelled` | `parcel_id` or `slot`, `cancelled` (default true) | The order was cancelled (false = undo). The parcel leaves the list, is archived in 17TRACK and is purged after 7 days; it never appears in `parcels.delivered`. |
 | `parcels.follow_up` | `parcel_id` or `slot`, `flag`, `reason` | Flag or unflag; omit `flag` to toggle. |
 | `parcels.returned` | `return_id` or `slot` | Mark a return as dropped off (step 2; the refund email closes it later). |
 | `parcels.refunded` | `return_id` or `slot` | Mark a return as refunded (step 3), when the refund email was missed. |

@@ -92,6 +92,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         m = _manager(hass)
         await m.async_received(m.resolve(call.data.get("parcel_id"), call.data.get("slot")), call.data["received"])
 
+    async def cancelled(call: ServiceCall) -> None:
+        m = _manager(hass)
+        await m.async_cancelled(m.resolve(call.data.get("parcel_id"), call.data.get("slot")), call.data["cancelled"])
+
     async def follow_up(call: ServiceCall) -> None:
         m = _manager(hass)
         m.follow_up(m.resolve(call.data.get("parcel_id"), call.data.get("slot")), call.data.get("flag"), call.data.get("reason"))
@@ -142,6 +146,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                                  supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "received", received,
                                  vol.Schema({**TARGET, vol.Optional("received", default=True): cv.boolean}))
+    hass.services.async_register(DOMAIN, "cancelled", cancelled,
+                                 vol.Schema({**TARGET, vol.Optional("cancelled", default=True): cv.boolean}))
     hass.services.async_register(DOMAIN, "follow_up", follow_up,
                                  vol.Schema({**TARGET, vol.Optional("flag"): cv.boolean,
                                              vol.Optional("reason"): cv.string}))

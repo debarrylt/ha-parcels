@@ -1,4 +1,4 @@
-"""button.parcels_slot_N_received / _follow_up: act on whichever parcel is in row N (dashboards)."""
+"""button.parcels_slot_N_received / _follow_up / _cancel: act on whichever parcel is in row N (dashboards)."""
 from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
@@ -12,7 +12,7 @@ from .entity import ParcelsEntity
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
     m = entry.runtime_data
-    add([b for n in range(1, SLOTS + 1) for b in (Received(m, n), FollowUp(m, n))]
+    add([b for n in range(1, SLOTS + 1) for b in (Received(m, n), FollowUp(m, n), Cancel(m, n))]
         + [b for n in range(1, RETURN_SLOTS + 1) for b in (ReturnReturned(m, n), ReturnRefunded(m, n))])
 
 
@@ -45,6 +45,17 @@ class FollowUp(_SlotButton):
 
     async def async_press(self) -> None:
         self.manager.follow_up(self.manager.resolve(slot=self.n))
+
+
+class Cancel(_SlotButton):
+    """button.parcels_slot_N_cancel: the order of the parcel in slot N was cancelled."""
+    _attr_icon = "mdi:cancel"
+
+    def __init__(self, manager, n: int) -> None:
+        super().__init__(manager, n, "cancel", "cancel")
+
+    async def async_press(self) -> None:
+        await self.manager.async_cancelled(self.manager.resolve(slot=self.n))
 
 
 class _ReturnButton(ParcelsEntity, ButtonEntity):

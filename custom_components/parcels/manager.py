@@ -752,7 +752,7 @@ class ParcelsManager:
         async with self._lock:
             events = []
             for p in list(self.data["parcels"].values()):
-                if not model.active(p):
+                if not model.active(p) and not (p.get("cancelled_at") and not p.get("received_at") and not p.get("merged_into")):
                     continue
                 for number in p["tracking"]:       # already in the account: re-adding it only returns an error code
                     if number in by_number and number not in model.t17_registered(p):
@@ -973,7 +973,7 @@ class ParcelsManager:
     def received_recent(self) -> list[dict]:
         today = dt_util.now().date()
         return [model.view(p, today) for p in self.data["parcels"].values()
-                if p.get("received_at") and not p.get("merged_into")]
+                if p.get("received_at") and not p.get("cancelled_at") and not p.get("merged_into")]
 
     def summary(self) -> dict[str, Any]:
         today = dt_util.now().date().isoformat()
@@ -982,7 +982,7 @@ class ParcelsManager:
         return {
             # still coming to the door today (dashboards): out for delivery (even without a date) or
             # due today; not delivered, received or waiting at a pickup point
-            "arriving_today": sum(1 for p in home if not p.get("received_at") and p.get("status") not in ("delivered", "pickup")
+            "arriving_today": sum(1 for p in home if not model.closed(p) and p.get("status") not in ("delivered", "pickup")
                                   and (p.get("status") == "out_for_delivery" or p.get("eta_date") == today)),
             # carrier said so, or with the carrier and due today (no "out for delivery" email on the day)
             "out_for_delivery": sum(1 for p in home if model.out_today(p, dt_util.now().date())),
@@ -992,7 +992,7 @@ class ParcelsManager:
             "more": max(0, len(act) - SLOTS),
             # for the welcome-back page: what was delivered when (14 days)
             "delivered_log": [{"title": model.title(p), "at": p["delivered_at"]} for p in self.data["parcels"].values()
-                              if p.get("delivered_at") and not p.get("merged_into")],
+                              if p.get("delivered_at") and not p.get("cancelled_at") and not p.get("merged_into")],
             "last_scan": model._iso(self.last_scan), "last_error": self.last_error, "last_mile": self.last_mile,
         }
 
@@ -1074,6 +1074,17 @@ class ParcelsManager:
             await self._undo_user_deliveries(self._imap_entry(), [p])
         self._changed()
         if received:
+            await self._t17_archive(p)
+
+    async def async_cancelled(self, p: dict, cancelled: bool = True) -> None:
+        """The order was cancelled (or undo): the parcel leaves the list and nothing is tracked or announced for it.
+        It is purged after KEEP_RECEIVED, never into the delivered archive."""
+        now = dt_util.now()
+        p.update(cancelled_at=model._iso(now) if cancelled else None, flagged=False if cancelled else p["flagged"],
+                 flag_reason=None if cancelled else p.get("flag_reason"), updated=model._iso(now))
+        self._fire([("cancelled" if cancelled else "uncancelled", p)])
+        self._changed()
+        if cancelled:
             await self._t17_archive(p)
 
     def follow_up(self, p: dict, flag: bool | None = None, reason: str | None = None) -> None:

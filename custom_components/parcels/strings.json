@@ -264,6 +264,24 @@
         }
       }
     },
+    "cancelled": {
+      "name": "Cancelled",
+      "description": "Mark a parcel's order as cancelled (or undo). It leaves the list, is no longer tracked, and is purged after 7 days.",
+      "fields": {
+        "parcel_id": {
+          "name": "Parcel ID",
+          "description": "Parcel id (attribute parcel_id)."
+        },
+        "slot": {
+          "name": "Slot",
+          "description": "Row number in the list instead of an id."
+        },
+        "cancelled": {
+          "name": "Cancelled",
+          "description": "False to undo."
+        }
+      }
+    },
     "follow_up": {
       "name": "Follow up",
       "description": "Flag or unflag a parcel for follow-up (toggles without flag).",
