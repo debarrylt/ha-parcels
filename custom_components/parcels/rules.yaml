@@ -195,7 +195,7 @@ status:
     - 'with the courier'
     - '\b(?:due|expected|scheduled|going) to be delivered\b'
   shipped:
-    - 'expecting your parcel'
+    - 'expecting your\b[^.\n]{0,40}?\bparcel'   # DPD: "We're expecting your SHOP NAME parcel"
     - 'waiting for your parcel'
     - 'label (?:has been )?created'
     - 'shipping info(?:rmation)? (?:is )?now available'
@@ -216,6 +216,7 @@ to_be_delivered: ['\bbe delivered\b']
 future_clause:
   - '\b(?:once|when|after|as soon as|before)\b[^.\n]{0,80}'
   - '\b(?:will|we''ll|we will|you''ll)\s+(?:notify|email|let you know|send|be)\b[^.\n]{0,80}'
+  - '\bas proof\b[^.\n]{0,80}'      # DPD: "we'll take a photo ... as proof it has been delivered"
 
 # Amazon's emails all carry this progress bar as text whatever stage the order is at, so its words say nothing.
 # (Bambu: "Ordered Packed In Transit Delivered".)

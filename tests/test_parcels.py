@@ -886,3 +886,20 @@ def test_an_email_listing_no_products_keeps_the_known_item():
                           lines=[{"name": "Digital notebook set", "variant": None, "qty": 1}], sent_at=t(8))
     M.apply_extraction(store, better, {"key": "c", "uid": 3, "date": t(8).isoformat(), "subject": "z"}, t(8), "llm")
     assert p["item"] == "Digital notebook set"    # an email that does list the goods still corrects it
+
+
+DPD_EXPECTING = """We're expecting your EXAMPLE SHOP parcel. We'll be in touch when we have it and it's out for delivery
+If you're not in we'll leave your parcel in your chosen safe place.
+We won't ask you to sign for your parcel, we'll take a photo of it instead in your open doorway as proof it has been delivered.
+Your parcel: 1500 0000 000 042
+"""
+
+
+def test_dpd_expecting_your_parcel_is_shipped_not_delivered():
+    """DPD's first email (2026-12-10) says what proves a delivery: "as proof it has been delivered" read as delivered."""
+    ex = P.extract("We're expecting your EXAMPLE SHOP parcel", "EXAMPLE SHOP <yourorder@dpd.co.uk>", DPD_EXPECTING, t(10))
+    assert ex.status == "shipped"
+    dpd = "EXAMPLE SHOP <yourorder@dpd.co.uk>"
+    assert P.extract("Your parcel", dpd, "We'll take a photo as proof it has been delivered.", t(10)).status is None
+    assert P._find_status("We're expecting your parcel", "") == "shipped"
+    assert P.extract("Delivered", dpd, "Your parcel has been delivered. We took a photo as proof.", t(10)).status == "delivered"

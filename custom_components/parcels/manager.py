@@ -391,13 +391,13 @@ class ParcelsManager:
             _LOGGER.info("Parcels: %s has %d order line(s)", model.title(p), len(p["lines"]))
 
     async def _recheck_delivered(self, entry: ConfigEntry) -> None:
-        """Once per parcel: re-read emails behind a "delivered" from before Amazon's progress bar was understood."""
+        """Once per parcel (per version of this check): re-read the emails behind a "delivered" the rules may have misread."""
         for p in self.data["parcels"].values():    # the first version of this check wrongly undid a real delivery
             if model.active(p) and p.get("delivered_rechecked"):
                 model.restore_carrier_delivery(p)
         todo = [p for p in self.data["parcels"].values() if model.active(p) and p.get("status") == "delivered"
                 and p.get("status_source") == "email"
-                and not (p.get("delivered_rechecked") and p.get("delivered_v4_checked"))]
+                and not (p.get("delivered_rechecked") and p.get("delivered_v5_checked"))]
         uids = sorted({e["uid"] for p in todo for e in p["emails"] if e.get("uid")})
         try:
             mails = await mailbox.fetch_uids(entry.data, uids) if uids else {}
@@ -410,13 +410,16 @@ class ParcelsManager:
             # bar the delivery may have come from the AI, which the rules alone can't confirm: leave those parcels alone.
             # Same when the email that set "delivered" said "is due to be delivered today" (read as delivered until
             # 2026-11-11). Only that email: a later real delivery email keeps the parcel delivered.
+            # Since 2026-12-10 also when today's rules read that email as an earlier status (DPD's "as proof it has been
+            # delivered" in its "we're expecting your parcel" email): the rules, not the AI, set that delivery.
             misread = [m for m in found if m and model._dt(p.get("status_at")) == m.sent_at
-                       and rules().to_be_delivered.search(f"{m.subject}\n{m.text}")]
+                       and (rules().to_be_delivered.search(f"{m.subject}\n{m.text}")
+                            or extract(m.subject, m.sender, m.text, m.sent_at, m.links).status not in (None, "delivered"))]
             if found and all(found) and (any(rules().progress_bar.search(m.text) for m in found) or misread):
                 exs = [extract(m.subject, m.sender, m.text, m.sent_at, m.links) for m in found]
                 if model.rebuild_status(p, exs):
                     _LOGGER.info("Parcels: %s was not delivered after all", model.title(p))
-            p["delivered_rechecked"] = p["delivered_v4_checked"] = True
+            p["delivered_rechecked"] = p["delivered_v4_checked"] = p["delivered_v5_checked"] = True
 
     async def _recheck_rule_statuses(self, entry: ConfigEntry) -> None:
         """Once per parcel: replay the rules after they stopped reading "will notify you once it's on the way" as shipped.
