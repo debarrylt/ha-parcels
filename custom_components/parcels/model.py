@@ -137,12 +137,16 @@ def _other_shipments(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
 
 def merge_order_twins(store: dict[str, Any], now: datetime) -> list[tuple[str, str]]:
-    """Join a parcel made only of emails (no tracking number) into the parcel of the same long order number. Repairs
-    twins made before find_parcel matched long order numbers without the merchant. Returns (source, target) ids."""
-    act = [p for p in store["parcels"].values() if active(p) and len(p.get("order") or "") >= LONG_ORDER]
+    """Join a parcel made only of emails (no tracking number) into the tracked parcel of the same order: a long order
+    number on its own, a shorter one from the same shop (same_shop). Repairs twins made before find_parcel matched long
+    order numbers without the merchant, and those made when the shop's "shipped" email carried a number the carrier's
+    parcel already had (Diptyque, Dec 2026: the email joined DPD's parcel by its number, the order stayed apart).
+    Returns (source, target) ids."""
+    act = [p for p in store["parcels"].values() if active(p) and p.get("order")]
     out = []
     for src in [p for p in act if not p["tracking"]]:
         dst = next((p for p in act if p is not src and p["order"] == src["order"] and p["tracking"]
+                    and (len(src["order"]) >= LONG_ORDER or same_shop(p.get("merchant"), src.get("merchant")))
                     and not p.get("merged_into") and not _other_shipments(src, p)), None)
         if dst and not src.get("merged_into"):
             merge(store, src["id"], dst["id"], now, "order")

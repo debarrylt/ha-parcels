@@ -925,3 +925,18 @@ def test_a_carrier_writing_before_the_shop_ships_joins_the_order():
     assert M.timing_pairs(_timing_store(shop, early), t(6, 16)) == []
     second = {**shop, "id": "other1", "order": "4300077"}
     assert M.timing_pairs(_timing_store(shop, second, dpd), t(6, 16)) == []                      # two open orders
+
+
+def test_shipped_email_joining_the_carrier_parcel_brings_the_order_along():
+    """Diptyque (Dec 2026): order 4300042 confirmed, then DPD's parcel, then the shop's "a shipment from order 4300042 is
+    on the way" with DPD's number: it joined DPD's parcel by the number and the order confirmation stayed apart."""
+    store = M.new_store()
+    order = {**M.new_parcel(t(9)), "merchant": "Exampleshop", "order": "4300042", "status": "ordered",
+             "status_at": t(9, 18).isoformat()}
+    dpd = {**M.new_parcel(t(10)), "merchant": "Exampleshop", "order": "4300042", "carrier": "dpd",
+           "tracking": ["15000000000042"], "status": "in_transit", "status_at": t(10, 17).isoformat()}
+    other = {**M.new_parcel(t(9)), "merchant": "Another Shop", "order": "4300042"}       # short number, other shop
+    for x in (order, dpd, other):
+        store["parcels"][x["id"]] = x
+    assert M.merge_order_twins(store, t(10, 18)) == [(order["id"], dpd["id"])]
+    assert order["merged_into"] == dpd["id"] and not other.get("merged_into")
