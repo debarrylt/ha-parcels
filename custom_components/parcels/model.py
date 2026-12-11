@@ -173,6 +173,10 @@ def set_status(p: dict[str, Any], status: str | None, at: datetime, source: str)
         return None
     if status == "delivered" and p.get("reopened_at") and at <= _dt(p["reopened_at"]):
         return None                                # the delivery that a later email contradicted (see reopen)
+    if status == cur == "out_for_delivery" and source == "email" and p.get("status_at") \
+            and at.date() > _dt(p["status_at"]).date():
+        p.update(status_at=_iso(at), status_source=source)     # out again on a new day (after "Delayed"): today's
+        return status                                          # (17TRACK may stamp a re-poll "now": not trusted)
     if cur is None or STATUS_RANK[status] > STATUS_RANK[cur]:
         p.update(status=status, status_at=_iso(at), status_source=source)
         if status == "delivered":
@@ -332,7 +336,7 @@ def apply_extraction(store: dict[str, Any], ex: Extraction, email: dict[str, Any
     p["updated"] = _iso(now)
     if created:
         events.insert(0, ("new", p))
-    if changed in ("out_for_delivery", "delivered", "pickup") and changed != old:
+    if changed in ("out_for_delivery", "delivered", "pickup") and (changed != old or changed == "out_for_delivery"):
         events.append((changed, p))
     return p, events
 
@@ -755,15 +759,23 @@ def _day(d: date, today: date) -> str:
 SENDS_OUT_FOR_DELIVERY = {"amazon"}   # carriers whose "out for delivery" email always comes on the day
 
 
+def _out_said_on(p: dict[str, Any], today: date) -> bool:
+    """An "out for delivery" is for the day it was sent: still undelivered days later (Amazon "Delayed, new date"),
+    it isn't out today (Dec 2026: it switched the lobby auto-open on each morning). The hour of grace keeps a
+    just-after-midnight BST time on its own day; no time known counts."""
+    at = _dt(p.get("status_at"))
+    return at is None or (at + timedelta(hours=1)).date() >= today
+
+
 def out_today(p: dict[str, Any], today: date) -> bool:
     """Out for delivery: the carrier said so, or the parcel is with the carrier and due today. Royal Mail sends the
     date and time slot the day before and often no "out for delivery" email on the day. A label that is only created
     ("shipped") counts only when the email gave a time slot, which comes from the carrier. Carriers that always email
     on the day (Amazon) are never inferred: their "Dispatched ... arriving today" is not out for delivery (Nov 2026)."""
     if closed(p) or p.get("problem"):
-        return p.get("status") == "out_for_delivery" and not closed(p)
+        return p.get("status") == "out_for_delivery" and not closed(p) and _out_said_on(p, today)
     if p.get("status") == "out_for_delivery":
-        return True
+        return _out_said_on(p, today)
     if p.get("carrier") in SENDS_OUT_FOR_DELIVERY:
         return False
     return (p.get("eta_date") == today.isoformat()

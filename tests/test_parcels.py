@@ -940,3 +940,29 @@ def test_shipped_email_joining_the_carrier_parcel_brings_the_order_along():
         store["parcels"][x["id"]] = x
     assert M.merge_order_twins(store, t(10, 18)) == [(order["id"], dpd["id"])]
     assert order["merged_into"] == dpd["id"] and not other.get("merged_into")
+
+
+def test_out_for_delivery_only_counts_on_the_day_it_was_sent():
+    """Amazon: "Out for delivery" on Tue, then "Delayed, new date Wed", then nothing. It is not out for delivery on
+    Thu: that kept switching the lobby auto-open on every morning. A new day brings a new "out for delivery" email."""
+    sent = datetime(2026, 11, 10, 12, 14, tzinfo=timezone.utc)
+    p = {**M.new_parcel(sent), "carrier": "amazon", "status": "out_for_delivery", "status_at": sent.isoformat(),
+         "eta_date": "2026-11-11", "problem": "Delayed"}
+    assert M.out_today(p, date(2026, 11, 10))
+    assert not M.out_today(p, date(2026, 11, 11)) and not M.out_today(p, date(2026, 11, 12))
+    p.pop("problem")
+    assert not M.out_today(p, date(2026, 11, 12))
+    late = datetime(2026, 6, 10, 23, 30, tzinfo=timezone.utc)     # 00:30 on the 11th in London (BST)
+    assert M.out_today({**p, "status_at": late.isoformat()}, date(2026, 6, 11))
+
+
+def test_out_for_delivery_again_on_a_new_day_counts_and_tells():
+    store = M.new_store()
+    p, ev = _apply(store, "Out for delivery: 'Example Lamp...'", "order-update@amazon.co.uk", AMAZON_ORDERED, t(10, 9), "k1")
+    assert p["status"] == "out_for_delivery" and ("out_for_delivery", p) in ev
+    q, ev = _apply(store, "Out for delivery: 'Example Lamp...'", "order-update@amazon.co.uk", AMAZON_ORDERED, t(10, 11), "k2")
+    assert q is p and ("out_for_delivery", p) not in ev, "the same day again says nothing"
+    assert not M.out_today(p, date(2026, 11, 12))
+    q, ev = _apply(store, "Out for delivery: 'Example Lamp...'", "order-update@amazon.co.uk", AMAZON_ORDERED, t(12, 9), "k3")
+    assert q is p and ("out_for_delivery", p) in ev and M.out_today(p, date(2026, 11, 12))
+    assert not M.set_status(p, "out_for_delivery", t(13, 9), "17track"), "a 17TRACK re-poll doesn't make it fresh"

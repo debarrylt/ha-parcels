@@ -988,7 +988,7 @@ class ParcelsManager:
             # still coming to the door today (dashboards): out for delivery (even without a date) or
             # due today; not delivered, received or waiting at a pickup point
             "arriving_today": sum(1 for p in home if not model.closed(p) and p.get("status") not in ("delivered", "pickup")
-                                  and (p.get("status") == "out_for_delivery" or p.get("eta_date") == today)),
+                                  and (model.out_today(p, dt_util.now().date()) or p.get("eta_date") == today)),
             # carrier said so, or with the carrier and due today (no "out for delivery" email on the day)
             "out_for_delivery": sum(1 for p in home if model.out_today(p, dt_util.now().date())),
             "delivered_to_confirm": sum(1 for p in act if p.get("status") == "delivered"),
