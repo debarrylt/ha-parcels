@@ -110,8 +110,9 @@ def test_refund_matches_by_order_and_asin_then_order_only():
     R.apply_return(store, request(text=BODY.replace("B0TEST0001", "B0TEST0002"), subject="Your return of Red Gadget"), "<req2>", t())
     blue = next(r for r in store["returns"].values() if r["asin"] == "B0TEST0001")
     red = next(r for r in store["returns"].values() if r["asin"] == "B0TEST0002")
-    # two returns share the order: no asin in the refund -> ambiguous, nothing changes
-    assert R.apply_return(store, refund(text=f"Order #{ORDER}\nTotal refund* £1.00\n"), "<ref0>", t(12, 2)) == []
+    # two returns share the order: no asin in the refund -> ambiguous, neither changes (but the refund is announced)
+    [(kind, lone)] = R.apply_return(store, refund(text=f"Order #{ORDER}\nTotal refund* £1.00\n"), "<ref0>", t(12, 2))
+    assert kind == "return_refunded" and lone["id"] not in store["returns"] and blue["status"] == red["status"] == "open"
     ev = R.apply_return(store, refund(), "<ref1>", t(12, 2))
     assert [e[0] for e in ev] == ["return_refunded"] and blue["status"] == "refunded" and red["status"] == "open"
     assert blue["refunded_at"] == t(12, 2).isoformat() and blue["refund"] == "£6.50"
@@ -120,11 +121,15 @@ def test_refund_matches_by_order_and_asin_then_order_only():
     assert ev and red["status"] == "refunded" and red["refund"] == "£9.00"
 
 
-def test_unmatched_refund_is_ignored():
+def test_unmatched_refund_is_announced_but_not_stored():
+    """The same item bought twice: only the first order had a return request, the refund of the second came unannounced."""
     store, _ = _store_with_request()
-    other_order = f"Order #206-7654321-7654321\nTotal refund* £6.50\n"
-    assert R.apply_return(store, refund(text=other_order), "<ref>", t(12, 2)) == []
-    assert R.apply_return(M.new_store(), refund(), "<ref>", t(12, 2)) == []
+    other_order = f"Order #206-7654321-7654321\nTotal refund £6.50\nBlue Widget ( {ITEM_URL} )\n"
+    [(kind, r)] = R.apply_return(store, refund(text=other_order), "<ref>", t(12, 2))
+    assert (kind, r["item"], r["refund"], r["order"], r["status"]) == (
+        "return_refunded", "Blue Widget", "£6.50", "206-7654321-7654321", "refunded")
+    assert len(store["returns"]) == 1 and R.listed_returns(store, t(12, 2)) == list(store["returns"].values())
+    assert R.apply_return(M.new_store(), refund(), "<ref>", t(12, 2), announce=False) == []      # old mail
     assert next(iter(store["returns"].values()))["status"] == "open"
 
 
@@ -232,12 +237,19 @@ def test_resent_request_after_returned_is_not_a_new_return():
 
 def test_refund_read_before_its_request_closes_it_on_arrival():
     store = M.new_store()
-    assert R.apply_return(store, refund(), "<ref>", t(11, 20)) == []
+    assert R.apply_return(store, refund(), "<ref>", t(11, 20), announce=False) == []
     assert "returns" not in R.returns_of(store) and len(store["returns_refunds_pending"]) == 1
     ev = R.apply_return(store, request(), "<req>", t(11, 26))
     [r] = store["returns"].values()
     assert [e[0] for e in ev] == ["return_refunded"]                      # no return_new for an already refunded return
     assert r["status"] == "refunded" and r["refund"] == "£6.50" and not store["returns_refunds_pending"]
+
+
+def test_refund_already_announced_is_not_announced_again_with_its_request():
+    store = M.new_store()
+    assert [e[0] for e in R.apply_return(store, refund(), "<ref>", t(11, 20))] == ["return_refunded"]
+    assert R.apply_return(store, request(), "<req>", t(11, 26)) == []
+    assert [r["status"] for r in store["returns"].values()] == ["refunded"]
 
 
 def test_pending_refund_expires_after_60_days():
@@ -465,7 +477,7 @@ def test_dropoff_picks_up_a_refund_that_was_waiting():
     assert store["returns_refunds_pending"]
     ev = R.apply_return(store, dropoff(), "<d1>", t(12, 7) + timedelta(minutes=12))
     [r] = store["returns"].values()
-    assert r["status"] == "refunded" and [e[0] for e in ev] == ["return_refunded"] and not store["returns_refunds_pending"]
+    assert r["status"] == "refunded" and ev == [] and not store["returns_refunds_pending"]     # announced when it was read
 
 
 def test_new_return_has_refund_by_and_old_ones_without_the_key_work():

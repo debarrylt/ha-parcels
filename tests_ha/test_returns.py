@@ -8,7 +8,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.parcels import mailbox, returns
+from custom_components.parcels import mailbox, model, returns
 from custom_components.parcels.const import DOMAIN
 
 from test_flow_and_setup import FETCH_NEW, add_imap
@@ -454,3 +454,37 @@ async def test_dropoff_email_in_a_scan_moves_the_return_to_dropped_off(hass):
     assert [e["kind"] for e in events] == ["return_returned"] and events[0]["line"].startswith("Dropped off, refund by ")
     s = hass.states.get("sensor.parcels_return_slot_1")
     assert s.attributes["step"] == 2 and s.attributes["refund_by"] == r["refund_by"]
+
+
+async def _events_of(hass, m, mail):
+    events = []
+    hass.bus.async_listen("parcels_update", lambda e: events.append(e.data))
+    with patch(FETCH_NEW, AsyncMock(return_value=[mail])), patch(MARK_SEEN, AsyncMock()):
+        await m.async_scan()
+        await m.async_scan()
+    await hass.async_block_till_done()
+    return events
+
+
+async def test_refund_without_a_return_fires_once_and_old_mail_is_quiet(hass):
+    _, m = await _setup(hass)
+    text = f"We've issued your refund.\nOrder #{ORDER}\nTotal refund \u00a313.00\n"
+    [e] = await _events_of(hass, m, _email("Your refund for Blue Widget....", text))
+    assert (e["kind"], e["title"], e["line"]) == ("return_refunded", "Blue Widget", "Refund \u00a313.00")
+    assert not m.data["returns"]
+    old = _email("Your refund for Red Gadget.", text.replace("205-", "206-"), key="<old@example.com>", uid=2)
+    old.sent_at = datetime.now(timezone.utc) - timedelta(days=20)
+    assert await _events_of(hass, m, old) == []
+
+
+async def test_undeliverable_parcel_leaves_the_list_and_fires_once(hass):
+    _, m = await _setup(hass)
+    p = model.new_parcel(dt_util.now())
+    p.update(merchant="Amazon", item="Blue Widget", order=ORDER, status="in_transit")
+    m.data["parcels"][p["id"]] = p
+    m._changed()
+    text = f"Your package is being returned to us by the carrier.\nOrder #{ORDER}\nTotal refund* \u00a317.00\n"
+    [e] = await _events_of(hass, m, _email("Refund issued for Blue Widget...", text))
+    assert (e["kind"], e["parcel_id"], e["title"]) == ("undelivered", p["id"], "Blue Widget")
+    assert e["line"] == "Could not be delivered, sent back \u00b7 refund \u00a317.00" and e["status"] == "Undeliverable, refunded"
+    assert m.rows() == [] and hass.states.get("sensor.parcels_slot_1").state == "none"

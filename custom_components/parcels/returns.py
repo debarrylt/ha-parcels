@@ -91,7 +91,8 @@ def parse_return(subject: str, sender: str, text: str, links: list[tuple[str, st
                  sent_at: datetime, rules: Rules) -> dict[str, Any] | None:
     """A request {"kind": "request", order, asin, item, deadline, location, refund, qr_url, product_image_url,
     return_code_url}, a drop-off {"kind": "dropoff", order, asin, item, refund, refund_by (+ product_image_url,
-    return_code_url)}, a refund {"kind": "refund", order, asin, item, refund} or None (not a return email)."""
+    return_code_url)}, a refund {"kind": "refund", order, asin, item, refund}, a refund for a parcel the carrier sent back
+    {"kind": "undelivered", order, items, refund} or None (not a return email)."""
     rr = rules.returns
     subject = rules.forward_prefix.sub("", subject or "", count=1)
     if not any(s in (sender or "").lower() for s in rr.senders):
@@ -129,6 +130,11 @@ def parse_return(subject: str, sender: str, text: str, links: list[tuple[str, st
                 "refund_by": _month_day(rules, rr.refund_by, text, sent_at),
                 "product_image_url": next((u for u in images if any(rx.search(u) for rx in rr.product_image)), None),
                 "return_code_url": next((u for rx in rr.return_code_link for u, _ in links if rx.search(u)), None)}
+    if is_refund and any(rx.search(text or "") for rx in rr.undelivered_text):
+        names = [_clean_item(label.strip()) for url, label in links
+                 if label and label.strip() and any(rx.search(url) for rx in rr.item_link)]
+        return {"kind": "undelivered", "order": order, "refund": refund,
+                "items": list(dict.fromkeys(n for n in names if n)) or ([item] if item else [])}
     if is_refund:
         return {"kind": "refund", "order": order, "asin": asin, "item": item, "refund": refund}
     if not order:
@@ -196,9 +202,12 @@ def _match(rets: dict, parsed: dict, refunded: bool) -> dict | None:
     return match
 
 
-def apply_return(store: dict[str, Any], parsed: dict[str, Any], email_key: str, now: datetime) -> list[tuple[str, dict]]:
+def apply_return(store: dict[str, Any], parsed: dict[str, Any], email_key: str, now: datetime,
+                 announce: bool = True) -> list[tuple[str, dict]]:
     """Apply one parsed email. Returns events [(return_new | return_returned | return_refunded, return)]. The return an
-    email created or updated is `store["returns"][...]` with `email_key` in its emails (see `find_by_email`)."""
+    email created or updated is `store["returns"][...]` with `email_key` in its emails (see `find_by_email`).
+    A refund that matches no return still gives return_refunded (Amazon does not always send a request email), with a
+    return that is not stored; `announce=False` (old mail) keeps that one quiet."""
     rets = store.setdefault("returns", {})
     if any(email_key in r["emails"] for r in rets.values()):
         return []                                       # this email was applied already
@@ -222,10 +231,11 @@ def apply_return(store: dict[str, Any], parsed: dict[str, Any], email_key: str, 
         if not created:
             return []
         # a refund that arrived first (or was read first): the return is refunded at once, only return_refunded fires
+        # (unless it did when the refund was read)
         v = _take_pending(pending, r)
         if v:
             r.update(status=REFUNDED, refunded_at=v["at"], refund=v.get("refund") or r.get("refund"))
-            return [("return_refunded", r)]
+            return [] if v.get("told") else [("return_refunded", r)]
         return [("return_new", r)]
     if parsed["kind"] == "dropoff":
         r = _match(rets, parsed, False) or _match(rets, parsed, True)
@@ -247,14 +257,19 @@ def apply_return(store: dict[str, Any], parsed: dict[str, Any], email_key: str, 
         v = _take_pending(pending, r) if created else None
         if v:
             r.update(status=REFUNDED, refunded_at=v["at"], refund=v.get("refund") or r.get("refund"))
-            return [("return_refunded", r)]
+            return [] if v.get("told") else [("return_refunded", r)]
         return [("return_returned", r)]
     match = _match(rets, parsed, False)
     if match is None:
         if parsed.get("order"):          # keep it: the request email may be read later
             pending[f"{parsed['order']}|{parsed.get('asin') or ''}"] = {
-                "order": parsed["order"], "asin": parsed.get("asin"), "refund": parsed.get("refund"), "at": _iso(now)}
-        return []
+                "order": parsed["order"], "asin": parsed.get("asin"), "refund": parsed.get("refund"), "at": _iso(now),
+                "told": announce}
+        if not announce:
+            return []
+        lone = new_return(now)
+        lone.update({k: parsed.get(k) for k in ("order", "asin", "item", "refund")}, status=REFUNDED, refunded_at=_iso(now))
+        return [("return_refunded", lone)]
     match.update(status=REFUNDED, refunded_at=_iso(now), updated=_iso(now), refund=parsed.get("refund") or match.get("refund"))
     match["emails"].append(email_key)
     return [("return_refunded", match)]

@@ -197,8 +197,45 @@ def revive_cancelled(p: dict[str, Any], status: str | None, at: datetime) -> boo
         return False
     if at <= _dt(p["cancelled_at"]):
         return False
-    p.update(cancelled_at=None, flagged=True, flag_reason=("Cancelled, then " + status.replace("_", " "))[:60])
+    if p.get("undeliverable") and status != "delivered":     # it is on its way back to the shop, not to you
+        return False
+    p.update(cancelled_at=None, undeliverable=False, flagged=True, flag_reason=("Cancelled, then " + status.replace("_", " "))[:60])
     return True
+
+
+def _same_item(a: str | None, b: str | None) -> bool:
+    """Item names of two emails: one is often the cut-off start of the other ("Blue Widget, 20 pcs..." / the full name)."""
+    a, b = norm_name(a), norm_name(b)
+    return min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a))
+
+
+def _arrived_lines(lines: list[dict] | None, undelivered: list[str] | None) -> list[dict]:
+    return [x for x in lines or [] if not any(_same_item(x["name"], u) for u in undelivered or [])]
+
+
+def apply_undelivered(store: dict[str, Any], order: str | None, items: list[str], now: datetime) -> dict | None:
+    """The shop refunded `items` of `order`: the carrier could not deliver them and sent them back. A parcel holding
+    nothing else is closed (like a cancelled order, `undeliverable`); one that also brought other items keeps going and
+    remembers what never came (`undelivered`), so `parcels.delivered` leaves those lines out. Returns the parcel, if any."""
+    if not order:
+        return None
+    for rid, rec in list(store.get("archive", {}).items()):        # received over a week ago
+        if rec.get("order") == order and rec.get("lines"):
+            rec["lines"] = _arrived_lines(rec["lines"], items)
+            if not rec["lines"]:
+                del store["archive"][rid]
+    mine = [p for p in store["parcels"].values()
+            if p.get("order") == order and not p.get("merged_into") and not p.get("cancelled_at")]
+    hits = [p for p in mine if any(_same_item(n, i) for i in items
+                                   for n in (p.get("item"), *(x["name"] for x in p.get("lines") or [])))]
+    if not hits:            # names that fit nothing: the only parcel of the order still under way
+        coming = [p for p in mine if p.get("status") != "delivered" and not p.get("received_at")]
+        hits = coming if len(coming) == 1 and len(mine) == 1 else []
+    for p in hits:
+        p.update(undelivered=list(dict.fromkeys([*(p.get("undelivered") or []), *items])), updated=_iso(now))
+        if not p.get("received_at") and not _arrived_lines(p.get("lines"), p["undelivered"]):
+            p.update(cancelled_at=_iso(now), undeliverable=True, flagged=False, flag_reason=None)
+    return next((p for p in hits if p.get("undeliverable")), hits[0] if hits else None)
 
 
 REOPEN_ON = ("out_for_delivery", "pickup")     # carrier news only: a late "shipped" mail must not undo a delivery
@@ -463,7 +500,7 @@ def delivery_record(p: dict[str, Any]) -> dict[str, Any]:
     else received), lines [{name, variant, qty}], details_pending (the AI has not read every email yet: lines may grow)."""
     return {"id": p["id"], "aliases": list(p.get("aliases", [])), "merchant": p.get("merchant"), "item": p.get("item"),
             "title": title(p), "order": p.get("order"), "at": p.get("delivered_at") or p.get("received_at"),
-            "delivered_at": p.get("delivered_at"), "received_at": p.get("received_at"), "lines": list(p.get("lines") or []),
+            "delivered_at": p.get("delivered_at"), "received_at": p.get("received_at"), "lines": _arrived_lines(p.get("lines"), p.get("undelivered")),
             "details_pending": bool(p.get("details_pending")) or not p.get("lines_checked", False)}
 
 
@@ -523,6 +560,8 @@ def merge(store: dict[str, Any], source_id: str, target_id: str, now: datetime, 
     dst["shipments"] = [*(dst.get("shipments") or []), *[x for x in src.get("shipments") or [] if x not in (dst.get("shipments") or [])]]
     dst["emails"] += [e for e in src["emails"] if e not in dst["emails"]]
     dst["lines"] = merge_lines(dst.get("lines"), src.get("lines"))
+    if src.get("undelivered"):
+        dst["undelivered"] = list(dict.fromkeys([*(dst.get("undelivered") or []), *src["undelivered"]]))
     dst["aliases"] = sorted({*dst.get("aliases", []), src["id"], *src.get("aliases", [])})
     dst["possible_duplicate_of"] = None
     src.update(merged_into=target_id, updated=_iso(now))
@@ -784,7 +823,7 @@ def out_today(p: dict[str, Any], today: date) -> bool:
 
 def status_text(p: dict[str, Any], today: date | None = None) -> str:
     if p.get("cancelled_at") and not p.get("received_at"):
-        return "Cancelled"
+        return "Undeliverable, refunded" if p.get("undeliverable") else "Cancelled"
     if p.get("received_at"):
         return "Received"
     if p.get("problem") and p.get("status") != "delivered":

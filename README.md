@@ -268,6 +268,9 @@ Parcels fires `parcels_update` on the event bus with `kind`, `parcel_id`, `title
 Returns fire the same event with kinds `return_new` (`title` = the item, `line` = "Drop off by <date>"), `return_returned` and
 `return_refunded`. They carry `return_id`, `title`, `line`, `order`, `deadline`, `refund` and `status` instead of the parcel fields.
 
+`undelivered` fires when the shop refunds something the carrier sent back: `title` = the items, `line`, `order`, `refund`, `status`
+and `parcel_id` (none when no parcel matches).
+
 ```yaml
 automation:
   - alias: Parcel notifications
@@ -324,10 +327,13 @@ Parcels also follows what you send back. Out of the box it reads Amazon UK's ret
   tick the item in `todo.parcels_returns` (which lists only the returns still to drop off). Press `button.parcels_return_slot_N_refunded`
   or call `parcels.refunded` to mark it refunded yourself (from open or dropped off).
 - The **refund** email ("Your refund for ...") closes the return automatically (matched by order number and item, or by order
-  number alone when only one return has it). A refund for something that has no return request (for instance a parcel the carrier
-  sent back) is ignored. A refund read before its request (for instance when old mail is read in another order) waits up to 60 days; when the
-  request arrives the return is refunded at once and only `return_refunded` fires (no `return_new`). A resent request email never
-  creates a second return.
+  number alone when only one return has it). A refund that matches no return (Amazon does not always send a request email) still fires
+  `return_refunded`, and waits up to 60 days: when its request is read later the return is refunded at once, with no
+  `return_new` and no second `return_refunded`. For emails older than 3 days (the first run) the unmatched refund stays quiet.
+- A refund because **the carrier could not deliver** ("Refund issued for ...", recognised by `undelivered_text`) is not a return: the parcel
+  leaves the list as "Undeliverable, refunded" and `undelivered` fires. When only some of an order's items were sent back,
+  the parcel stays as it is and `parcels.delivered` leaves those items out.
+- A resent request email never creates a second return.
 - Refunded returns disappear after 7 days; dropped-off returns wait for their refund and go after 60 days.
 - The first time Parcels runs with this feature it reads the last 90 days of mail from the return senders, so existing returns
   appear (their QR links have expired by then; the return code link works). Nothing is marked as read.

@@ -362,7 +362,13 @@ returns:
   senders: [return@amazon.co.uk]
   # "Your return summary" (newer template) has no item in the subject: the item comes from the product link's text.
   request_subject: ['^(?:(?:fwd?|re):\s*)?Your return of\s+(.+)', '^(?:(?:fwd?|re):\s*)?Your return summary\s*$']
-  refund_subject: ['^(?:(?:fwd?|re):\s*)?Your refund(?:\s+for\s+(.+))?']
+  # "Refund issued for X... and 1 other item" is what Amazon sends when the carrier could not deliver (see undelivered_text).
+  refund_subject:
+    - '^(?:(?:fwd?|re):\s*)?Your refund(?:\s+for\s+(.+))?'
+    - '^(?:(?:fwd?|re):\s*)?Refund issued\s+for\s+(.+?)(?:\s+and\s+\d+\s+other\s+items?)?\s*$'
+    - '^(?:(?:fwd?|re):\s*)?Refund issued\b'
+  # In a refund email: the parcel never arrived, the carrier is sending it back (so this is no return of yours).
+  undelivered_text: ['being returned to us by the carrier', 'package\b[^.]{0,80}\bcouldn.t be delivered']
   dropoff_subject: ['^(?:(?:fwd?|re):\s*)?Your return drop-off confirmation(?:\s+for\s+(.+))?']
   refund_by: ['Refund will be issued by\s+(?P<month>[A-Za-z]{3,9})\.?\s+(?P<day>\d{1,2})\b']
   deadline:

@@ -614,13 +614,31 @@ class ParcelsManager:
         """A return request or refund email: update the returns and skip the shipping pipeline."""
         self.data["emails"][mail.key] = (rec or {"uid": mail.uid, "date": model._iso(mail.sent_at or now)}) | {
             "stage": "return", "parcel": None, "pending": False}
-        events = returns.apply_return(self.data, ret, mail.key, now)
+        recent = now - (mail.sent_at or now) < timedelta(days=3)     # the first run reads months of old mail
+        if ret["kind"] == "undelivered":
+            await self._process_undelivered(ret, now, recent)
+            return
+        events = returns.apply_return(self.data, ret, mail.key, now, announce=recent)
         r = returns.find_by_email(self.data, mail.key)
         if ret["kind"] == "request" and r and r["status"] == "open" and ret.get("qr_url") and not r.get("qr_file"):
             await self._download_qr(r, ret["qr_url"])
         if ret["kind"] == "request" and r and r["status"] == "open":
             await self._find_product_image(r)
         self._fire_returns(events)
+
+    async def _process_undelivered(self, ret: dict, now: datetime, announce: bool) -> None:
+        """Refunded because the carrier sent the parcel back: close it, or note the items of it that never came."""
+        p = model.apply_undelivered(self.data, ret["order"], ret["items"], now)
+        if announce:
+            self.hass.bus.async_fire(EVENT, {
+                "kind": "undelivered", "parcel_id": p["id"] if p else None,
+                "title": ", ".join(ret["items"]) or (model.title(p) if p else "Parcel"),
+                "line": "Could not be delivered, sent back" + (f" · refund {ret['refund']}" if ret.get("refund") else ""),
+                "order": ret["order"], "refund": ret.get("refund"),
+                "status": model.status_text(p) if p else "Undeliverable, refunded"})
+        self._changed()
+        if p and p.get("undeliverable"):
+            await self._t17_archive(p)
 
     async def _find_product_image(self, r: dict) -> None:
         """A return whose email had no item photo (Amazon hides some): look for it once on the item's web page. Blocked,
@@ -1085,7 +1103,7 @@ class ParcelsManager:
         """The order was cancelled (or undo): the parcel leaves the list and nothing is tracked or announced for it.
         It is purged after KEEP_RECEIVED, never into the delivered archive."""
         now = dt_util.now()
-        p.update(cancelled_at=model._iso(now) if cancelled else None, flagged=False if cancelled else p["flagged"],
+        p.update(cancelled_at=model._iso(now) if cancelled else None, undeliverable=False, flagged=False if cancelled else p["flagged"],
                  flag_reason=None if cancelled else p.get("flag_reason"), updated=model._iso(now))
         self._fire([("cancelled" if cancelled else "uncancelled", p)])
         self._changed()
