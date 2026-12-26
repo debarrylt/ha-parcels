@@ -1,5 +1,4 @@
 """Legacy mode borrows the ollama integration's server and the model chosen there."""
-from homeassistant.config_entries import ConfigEntryState
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.parcels.const import DEFAULT_OLLAMA_MODEL, DOMAIN
@@ -16,8 +15,8 @@ def _model(hass, *subs):
     parcels = MockConfigEntry(domain=DOMAIN, data={})
     manager = ParcelsManager.__new__(ParcelsManager)
     manager.hass, manager.entry, manager.own = hass, parcels, False
-    entry = MockConfigEntry(domain="ollama", data={"url": URL}, subentries_data=subs, state=ConfigEntryState.LOADED)
-    entry.add_to_hass(hass)
+    entry = MockConfigEntry(domain="ollama", data={"url": URL}, subentries_data=subs)
+    manager._loaded = {"ollama": entry}.get     # not added to hass: it was never set up, so it can't be unloaded
     url, key, model = manager._ollama()
     assert (url, key) == (URL, None)
     return model
