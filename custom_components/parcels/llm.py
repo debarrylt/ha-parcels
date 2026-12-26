@@ -19,6 +19,7 @@ from .parser import STATUS_RANK, Extraction, normalise_tracking
 
 TIMEOUT = aiohttp.ClientTimeout(total=180)
 MAX_TEXT = 6000
+NUM_CTX = 8192      # context an email needs; Ollama reloads a loaded model when a request asks for another size
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -113,11 +114,11 @@ def parse_json_answer(reply: Any) -> dict:
 
 
 async def extract_ollama(session: aiohttp.ClientSession, url: str, api_key: str | None, ex: Extraction, text: str,
-                         model: str = MODEL) -> Extraction:
+                         model: str = MODEL, num_ctx: int = NUM_CTX) -> Extraction:
     """Ask an Ollama server; return a new Extraction combining the rules' result `ex` with the model's answer."""
     sent, body = _body(ex, text)
     payload = {"model": model, "stream": False, "think": False, "format": SCHEMA,
-               "options": {"temperature": 0, "num_ctx": 8192},
+               "options": {"temperature": 0, "num_ctx": num_ctx},
                "messages": [{"role": "system", "content": SYSTEM.replace("{sent}", sent)},
                             {"role": "user", "content": body}]}
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}

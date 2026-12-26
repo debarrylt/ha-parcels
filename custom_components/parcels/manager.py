@@ -144,19 +144,21 @@ class ParcelsManager:
         e = mailbox.imap_entry(self.hass, self.entry.data)
         return e if e is not None and e.state is ConfigEntryState.LOADED else None
 
-    def _ollama(self) -> tuple[str | None, str | None, str]:
-        """Ollama URL, API key and model: from our settings (own mode) or the loaded ollama entry (legacy)."""
+    def _ollama(self) -> tuple[str | None, str | None, str, int]:
+        """Ollama URL, API key, model and context size: from our settings (own mode) or the loaded ollama entry (legacy)."""
         if self.own:
             o = {**self.entry.data, **self.entry.options}
             return (o.get(CONF_OLLAMA_URL) or None, o.get(CONF_OLLAMA_KEY) or None,
-                    o.get(CONF_OLLAMA_MODEL) or DEFAULT_OLLAMA_MODEL)
+                    o.get(CONF_OLLAMA_MODEL) or DEFAULT_OLLAMA_MODEL, llm.NUM_CTX)
         e = self._loaded("ollama")
         if e is None:
-            return None, None, DEFAULT_OLLAMA_MODEL
+            return None, None, DEFAULT_OLLAMA_MODEL, llm.NUM_CTX
         # The model chosen there too (AI task first, else the conversation agent), so it is set in one place.
         subs = sorted(e.subentries.values(), key=lambda s: s.subentry_type != "ai_task_data")
-        model = next((m for s in subs if (m := s.data.get("model"))), DEFAULT_OLLAMA_MODEL)
-        return e.data.get("url"), e.data.get("api_key"), model
+        agent = next((s.data for s in subs if s.data.get("model")), {})
+        # Its context size too, or Ollama would reload the model for each email; never less than an email needs.
+        return (e.data.get("url"), e.data.get("api_key"), agent.get("model") or DEFAULT_OLLAMA_MODEL,
+                max(llm.NUM_CTX, int(agent.get("num_ctx") or 0)))
 
     @property
     def ai_mode(self) -> str:
@@ -175,15 +177,15 @@ class ParcelsManager:
             st = self.hass.states.get(self.entry.options.get(CONF_AI_ENTITY) or "")
             return st is not None and st.state != "unavailable"
         if mode == AI_OLLAMA:
-            url, key, mdl = self._ollama()
+            url, key, mdl, _ = self._ollama()
             return bool(url) and await llm.online(async_get_clientsession(self.hass), url, key, mdl)
         return False
 
     async def _ai_extract(self, ex: Extraction, text: str) -> Extraction:
         if self.ai_mode == AI_TASK:
             return await llm.extract_ai_task(self.hass, self.entry.options.get(CONF_AI_ENTITY), ex, text)
-        url, key, mdl = self._ollama()
-        return await llm.extract_ollama(async_get_clientsession(self.hass), url, key, ex, text, mdl)
+        url, key, mdl, ctx = self._ollama()
+        return await llm.extract_ollama(async_get_clientsession(self.hass), url, key, ex, text, mdl, ctx)
 
     async def _t17(self):
         """The 17TRACK profile (a pyseventeentrack Profile), or None when not configured / not reachable."""

@@ -499,4 +499,5 @@ to `hacs/default` once the checks pass and a release exists; reviews take months
 Installs that were created before the config flow existed (a Parcels entry with empty data) keep working: they borrow
 the Home Assistant `imap`, `ollama` and `seventeentrack` integrations' config entries and the `imap_content` event,
 exactly as before. The AI model is the one chosen in the `ollama` integration (its AI task, else its conversation agent),
-or `qwen3:30b` if it has neither. New entries pick an IMAP entry and keep their own 17TRACK, Ship24 and AI settings.
+or `qwen3:30b` if it has neither;
+its context size is used too when it is above 8192, so Ollama doesn't reload the model for each email. New entries pick an IMAP entry and keep their own 17TRACK, Ship24 and AI settings.
