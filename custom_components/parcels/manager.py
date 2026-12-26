@@ -151,7 +151,12 @@ class ParcelsManager:
             return (o.get(CONF_OLLAMA_URL) or None, o.get(CONF_OLLAMA_KEY) or None,
                     o.get(CONF_OLLAMA_MODEL) or DEFAULT_OLLAMA_MODEL)
         e = self._loaded("ollama")
-        return (e.data.get("url"), e.data.get("api_key"), DEFAULT_OLLAMA_MODEL) if e else (None, None, DEFAULT_OLLAMA_MODEL)
+        if e is None:
+            return None, None, DEFAULT_OLLAMA_MODEL
+        # The model chosen there too (AI task first, else the conversation agent), so it is set in one place.
+        subs = sorted(e.subentries.values(), key=lambda s: s.subentry_type != "ai_task_data")
+        model = next((m for s in subs if (m := s.data.get("model"))), DEFAULT_OLLAMA_MODEL)
+        return e.data.get("url"), e.data.get("api_key"), model
 
     @property
     def ai_mode(self) -> str:
