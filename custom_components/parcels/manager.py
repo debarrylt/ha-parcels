@@ -31,7 +31,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import llm, mailbox, model, returns, shop
+from . import email_ai, mailbox, model, returns, shop
 from .const import (AI_NONE, AI_OLLAMA, AI_TASK, CONF_AI_ENTITY, CONF_AI_MODE, CONF_OLLAMA_KEY, CONF_OLLAMA_MODEL,
                     CONF_OLLAMA_URL, CONF_SHIP24_KEY, CONF_SHOP_CHECK, CONF_SHOP_EVERY, CONF_SHOP_START,
                     CONF_SHOP_STOP, CONF_T17_PASSWORD, CONF_T17_USERNAME, DEFAULT_OLLAMA_MODEL,
@@ -149,16 +149,16 @@ class ParcelsManager:
         if self.own:
             o = {**self.entry.data, **self.entry.options}
             return (o.get(CONF_OLLAMA_URL) or None, o.get(CONF_OLLAMA_KEY) or None,
-                    o.get(CONF_OLLAMA_MODEL) or DEFAULT_OLLAMA_MODEL, llm.NUM_CTX)
+                    o.get(CONF_OLLAMA_MODEL) or DEFAULT_OLLAMA_MODEL, email_ai.NUM_CTX)
         e = self._loaded("ollama")
         if e is None:
-            return None, None, DEFAULT_OLLAMA_MODEL, llm.NUM_CTX
+            return None, None, DEFAULT_OLLAMA_MODEL, email_ai.NUM_CTX
         # The model chosen there too (AI task first, else the conversation agent), so it is set in one place.
         subs = sorted(e.subentries.values(), key=lambda s: s.subentry_type != "ai_task_data")
         agent = next((s.data for s in subs if s.data.get("model")), {})
         # Its context size too, or Ollama would reload the model for each email; never less than an email needs.
         return (e.data.get("url"), e.data.get("api_key"), agent.get("model") or DEFAULT_OLLAMA_MODEL,
-                max(llm.NUM_CTX, int(agent.get("num_ctx") or 0)))
+                max(email_ai.NUM_CTX, int(agent.get("num_ctx") or 0)))
 
     @property
     def ai_mode(self) -> str:
@@ -178,14 +178,14 @@ class ParcelsManager:
             return st is not None and st.state != "unavailable"
         if mode == AI_OLLAMA:
             url, key, mdl, _ = self._ollama()
-            return bool(url) and await llm.online(async_get_clientsession(self.hass), url, key, mdl)
+            return bool(url) and await email_ai.online(async_get_clientsession(self.hass), url, key, mdl)
         return False
 
     async def _ai_extract(self, ex: Extraction, text: str) -> Extraction:
         if self.ai_mode == AI_TASK:
-            return await llm.extract_ai_task(self.hass, self.entry.options.get(CONF_AI_ENTITY), ex, text)
+            return await email_ai.extract_ai_task(self.hass, self.entry.options.get(CONF_AI_ENTITY), ex, text)
         url, key, mdl, ctx = self._ollama()
-        return await llm.extract_ollama(async_get_clientsession(self.hass), url, key, ex, text, mdl, ctx)
+        return await email_ai.extract_ollama(async_get_clientsession(self.hass), url, key, ex, text, mdl, ctx)
 
     async def _t17(self):
         """The 17TRACK profile (a pyseventeentrack Profile), or None when not configured / not reachable."""

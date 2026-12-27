@@ -11,7 +11,7 @@ import pytest
 
 from parcels_core import const as C
 from parcels_core import flow_helpers as F
-from parcels_core import llm as L
+from parcels_core import email_ai as L
 from parcels_core import mailbox as MB
 from parcels_core import parser as P
 

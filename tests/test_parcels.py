@@ -412,7 +412,7 @@ def test_old_parcel_without_lines_check_is_pending():
 def test_clean_lines():
     import pytest
     try:
-        from parcels_core import llm as L
+        from parcels_core import email_ai as L
     except ImportError:
         pytest.skip("aiohttp not installed")
     got = L.clean_lines([{"name": " PLA  Basic ", "variant": "Black", "quantity": "3"}, {"name": ""}, "x",
@@ -433,7 +433,7 @@ def test_lines_with_trailing_sale_text_are_the_same_line():
 
 
 def test_clean_lines_drops_the_sender_name():
-    from parcels_core import llm as L
+    from parcels_core import email_ai as L
     raw = [{"name": "Spacex", "variant": None, "quantity": 1}, {"name": "Spacex parcel", "variant": None, "quantity": 1}]
     assert L.clean_lines(raw, "Spacex") == []
     assert L.clean_lines([{"name": "Ali Express", "variant": None, "quantity": 1}], "AliExpress") == []

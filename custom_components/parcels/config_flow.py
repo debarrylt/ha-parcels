@@ -27,7 +27,7 @@ from homeassistant.helpers.selector import (BooleanSelector, EntitySelector, Ent
                                             NumberSelectorMode, SelectSelector, SelectSelectorConfig, SelectSelectorMode, TextSelector,
                                             TextSelectorConfig, TextSelectorType)
 
-from . import llm, mailbox
+from . import email_ai, mailbox
 from .const import (AI_NONE, AI_OLLAMA, AI_TASK, CONF_AI_ENTITY, CONF_AI_MODE, CONF_HOME_NAMES, CONF_HOME_POSTCODE,
                     CONF_IMAP_ENTRY,
                     CONF_OLLAMA_KEY, CONF_OLLAMA_MODEL, CONF_OLLAMA_URL, CONF_SHIP24_KEY, CONF_SHOP_CHECK,
@@ -178,7 +178,7 @@ class _Steps:
                 tags = await resp.json()
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
             return {CONF_OLLAMA_URL: "cannot_connect"}
-        return {} if llm.model_available(tags, model) else {CONF_OLLAMA_MODEL: "model_not_found"}
+        return {} if email_ai.model_available(tags, model) else {CONF_OLLAMA_MODEL: "model_not_found"}
 
     # ------------------------------------------------------------------ home address
     async def async_step_home(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

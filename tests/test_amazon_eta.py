@@ -9,7 +9,7 @@ if "parcels_core" not in sys.modules:      # normally set up by conftest.py
     pkg = types.ModuleType("parcels_core")
     pkg.__path__ = [str(PKG)]
     sys.modules["parcels_core"] = pkg
-from parcels_core import llm as L  # noqa: E402
+from parcels_core import email_ai as L  # noqa: E402
 from parcels_core import model as M  # noqa: E402
 from parcels_core import parser as P  # noqa: E402
 
